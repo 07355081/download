@@ -37,7 +37,17 @@ flock -w 21600 9 || { echo "[$(ts)] 等锁超时(另一个管道仍在跑),跳�
 
 # 高水位预检:磁盘将满 / outbox 未被本机拉走则本轮直接跳过
 if ! $VENV _watermark.py --outbox /root/outbox >> "$LOG" 2>&1; then
-  echo "[$(ts)] 触发高水位,跳过本轮 misc(详见上一行)" >> "$LOG"; exit 0
+  echo "[$(ts)] 触发高水位,跳过本轮下载,仍镜像已有 JSON" >> "$LOG"
+  {
+    echo "[$(ts)] 水位不足,镜像已有 JSON ..."
+    $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only coinglass \
+      || echo "[$(ts)]   [WARN] coinglass 镜像失败"
+    for only in btc-index treasuries options stablecoin hyperliquid uni-burn token-burns robinhood-chain gmgn mining-shutdown-price cex dex-fees uniswap-volume uniswap-revenue chain-fees-dist chain-app-revenue alt-top50-since-btc-ath stablecoin-cards gsr-core3 btc-gold defi-tvl dex-volume l2-token-mcap btc-weekly-move cb-premium crypto-indices perp-dex-oi scroll-l2 bitmine-eth robinhood-usde xrp-oi rh-chain-fees options-expiry arc-app-fees protocol-revenue-ytd token-buyback-supply protocol-revenue-daily protocol-revenue-monthly perp-volume; do
+      $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only "$only" \
+        || echo "[$(ts)]   [WARN] copy_to_dashboard --only $only 失败"
+    done
+  } >> "$LOG" 2>&1
+  exit 0
 fi
 
 {
@@ -334,6 +344,9 @@ fi
     echo "[$(ts)]   [WARN] gmgn 失败,继续"
   fi
 
+  echo "[$(ts)] gmgn boards(免费只读榜，不改 24h 成交)..."
+  $VENV gmgn/boards.py || echo "[$(ts)]   [WARN] gmgn boards 失败,继续"
+
   echo "[$(ts)] stablecoin-cards(Paymentscan 公开月表,无 Dune)..."
   $VENV stablecoin-cards/download.py || echo "[$(ts)]   [WARN] stablecoin-cards 失败,继续"
 
@@ -489,6 +502,15 @@ fi
     echo "[$(ts)]   [WARN] aave-v3-weth 失败,继续"
   fi
 
+  echo "[$(ts)] aave-rates(官方 v3 以太坊主池年化,不发 Lark)..."
+  if $VENV aave-rates/download.py; then
+    mkdir -p /root/dashboard/public/json/aave-rates
+    cp -a aave-rates/output/json/aave_rates.json /root/dashboard/public/json/aave-rates/aave_rates.json \
+      || echo "[$(ts)]   [WARN] aave-rates json 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] aave-rates 失败,继续"
+  fi
+
   echo "[$(ts)] aave-v4-spokes(官方 GraphQL 存款/Spoke + Llama 近邻,无 Dune)..."
   if $VENV aave-v4-spokes/download.py; then
     echo "[$(ts)] aave-v4-spokes flash → Lark（ATH/近7日|%|≥15%，首日建线不推）..."
@@ -607,6 +629,15 @@ fi
     echo "[$(ts)]   [WARN] depin-mcap 失败,继续"
   fi
 
+  echo "[$(ts)] crypto-indices(全市场历史市值 + 当日成分快照)..."
+  if $VENV crypto-indices/download.py; then
+    mkdir -p /root/dashboard/public/json/crypto-indices
+    cp -a crypto-indices/output/json/history.json /root/dashboard/public/json/crypto-indices/history.json \
+      || echo "[$(ts)]   [WARN] crypto-indices json 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] crypto-indices 失败,继续"
+  fi
+
   # DefiLlama Yields：Pareto FalconX Credit Vault TVL。非 Token Terminal。只发最新，不回扫。
   echo "[$(ts)] falconx-vault(DefiLlama FalconX Credit Vault TVL)..."
   if $VENV falconx-vault/download.py; then
@@ -661,6 +692,16 @@ fi
       || echo "[$(ts)]   [WARN] financing-h1 json 镜像失败,继续"
   else
     echo "[$(ts)]   [WARN] financing-h1 失败,继续"
+  fi
+
+  echo "[$(ts)] rootdata-boards(公开列表第一页，不发 Lark)..."
+  if $VENV rootdata-boards/download.py; then
+    mkdir -p /root/dashboard/public/json/rootdata-boards
+    cp -a rootdata-boards/output/json/rootdata_boards.json \
+      /root/dashboard/public/json/rootdata-boards/rootdata_boards.json \
+      || echo "[$(ts)]   [WARN] rootdata-boards json 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] rootdata-boards 失败,继续"
   fi
 
   echo "[$(ts)] rh-meme-mcap(CoinGecko Robinhood Chain Meme 分类市值)..."
@@ -1138,7 +1179,7 @@ fi
     || echo "[$(ts)]   [WARN] to_parquet_misc 失败,继续"
 
   echo "[$(ts)] 12/12 镜像 json → dashboard(供网页) ..."
-  for only in btc-index treasuries options stablecoin hyperliquid uni-burn token-burns robinhood-chain gmgn mining-shutdown-price cex dex-fees uniswap-volume uniswap-revenue chain-fees-dist chain-app-revenue alt-top50-since-btc-ath stablecoin-cards gsr-core3 btc-gold defi-tvl dex-volume l2-token-mcap btc-weekly-move cb-premium perp-dex-oi scroll-l2 bitmine-eth robinhood-usde xrp-oi rh-chain-fees options-expiry arc-app-fees protocol-revenue-ytd token-buyback-supply protocol-revenue-daily protocol-revenue-monthly perp-volume; do
+  for only in btc-index treasuries options stablecoin hyperliquid uni-burn token-burns robinhood-chain gmgn mining-shutdown-price cex dex-fees uniswap-volume uniswap-revenue chain-fees-dist chain-app-revenue alt-top50-since-btc-ath stablecoin-cards gsr-core3 btc-gold defi-tvl dex-volume l2-token-mcap btc-weekly-move cb-premium crypto-indices perp-dex-oi scroll-l2 bitmine-eth robinhood-usde xrp-oi rh-chain-fees options-expiry arc-app-fees protocol-revenue-ytd token-buyback-supply protocol-revenue-daily protocol-revenue-monthly perp-volume; do
     $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only "$only" \
       || echo "[$(ts)]   [WARN] copy_to_dashboard --only $only 失败"
   done

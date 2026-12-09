@@ -28,7 +28,7 @@ fi
   echo "==================== [$(ts)] 每日 coinglass-history 开始 ===================="
   echo "[$(ts)] 1/2 增量下载 16 模块(download + csv_to_json,recheck-days=2)..."
   $VENV coinglass-history/run_all.py --workers 4 --sleep 0.25 --recheck-days 2
-  echo "[$(ts)] 2/2 派生 parquet(全部模块)→ /root/outbox ..."
+  echo "[$(ts)] 2/2 派生 parquet(只转有变化的 JSON; 整库重写要用 --full)→ /root/outbox ..."
   $VENV coinglass-history/to_parquet.py
   echo "[$(ts)] 完成"
 } >> "$LOG" 2>&1

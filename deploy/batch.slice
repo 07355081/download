@@ -1,0 +1,26 @@
+[Unit]
+Description=Resource-capped slice for batch/download/heavy jobs (guard sandbox)
+Before=slices.target
+
+[Slice]
+# 内存硬顶。这台机器共 3.5G，网页和新闻容器另有限额，重活不能再占 1.8G。
+# 达到 1G 由内核 cgroup-OOM 只杀本 slice，不拖垮整机。
+# swap 限小(256M): 留少量缓冲, 又不拖慢触顶。
+MemoryMax=1G
+MemorySwapMax=256M
+# CPU: 2 核里最多 1 核，留下 1 核给 SSH、nginx 和网页。
+CPUQuota=100%
+CPUWeight=20
+# IO: IOWeight 只在 BFQ / iocost 下生效, 本机调度器是 mq-deadline, 所以它是空转的。
+# 真正起作用的是下面的 io.max 绝对上限。写入 IOPS 收到 300，避免小文件重写打满唯一的盘。
+IOWeight=20
+IOReadBandwidthMax=/dev/vda 60M
+IOWriteBandwidthMax=/dev/vda 40M
+IOReadIOPSMax=/dev/vda 2000
+IOWriteIOPSMax=/dev/vda 300
+TasksMax=400
+# systemd-oomd 兜底: 仅本 slice 在内存压力/swap 吃紧时被优先击杀。
+# 阈值写明 50%，不依赖未设置时的默认值。
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=50%
+ManagedOOMSwap=kill

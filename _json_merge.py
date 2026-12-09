@@ -38,8 +38,16 @@ def load_json(path: Path) -> Any | None:
 
 
 def write_json(path: Path, payload: Any) -> None:
+    """内容与现有文件相同时不覆盖，避免每天改 mtime 把 parquet 进度冲掉。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if path.is_file():
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return
+        except OSError:
+            pass
+    path.write_text(text, encoding="utf-8")
 
 
 def merge_value(incoming: Any, existing: Any) -> Any:

@@ -54,7 +54,12 @@ fi
   echo "==================== [$(ts)] 每日 misc 开始 ===================="
 
   echo "[$(ts)] 1/12 btc-index(仅 Coinglass,recheck-days=2)..."
-  $VENV btc-index/run_all.py --recheck-days 2 || echo "[$(ts)]   [WARN] btc-index 失败,继续"
+  if $VENV btc-index/run_all.py --recheck-days 2; then
+    $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only btc-index \
+      || echo "[$(ts)]   [WARN] btc-index 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] btc-index 失败,继续"
+  fi
 
   # web 模式只精修 top 实体, 且 1.download.py 的 cache 命中即跳过(除 --force),
   # 所以实体级 chart/tx 不会在这里更新。全量由 run_treasuries_weekly.sh 每周日 09:00 补。
@@ -128,7 +133,12 @@ fi
   # glassnode 会员到期后 001_mvrv-z-score 停在 2026-06-15、066_ssr 停在 2026-03-21,
   # 这一步用免费源(BGeometrics / CoinMetrics community)把两个指标重建出来。
   echo "[$(ts)] 5/12 btc-index 派生指标(MVRV Z / SSR,免费源重建)..."
-  $VENV btc-index/download_derived.py || echo "[$(ts)]   [WARN] download_derived 失败,继续"
+  if $VENV btc-index/download_derived.py; then
+    $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only btc-index \
+      || echo "[$(ts)]   [WARN] btc-index 派生指标镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] download_derived 失败,继续"
+  fi
 
   echo "[$(ts)] 6/12 hyperliquid(Dune --no-execute;按币种/PaperDash/DefiLlama fees)..."
   $VENV hyperliquid/run_all.py -- --no-execute || echo "[$(ts)]   [WARN] hyperliquid 失败,继续"
@@ -158,6 +168,10 @@ fi
 
   echo "[$(ts)] cb-stock-dex(Dune 8958296, Base 上 Coinbase 股票代币)..."
   if $VENV cb-stock-dex/download.py; then
+    mkdir -p /root/dashboard/public/json/cb-stock-dex
+    cp -a cb-stock-dex/output/json/cb_stock_dex.json \
+      /root/dashboard/public/json/cb-stock-dex/cb_stock_dex.json \
+      || echo "[$(ts)]   [WARN] cb-stock-dex json 镜像失败,继续"
     echo "[$(ts)] cb-stock-dex flash → Lark..."
     $VENV cb-stock-dex/flash.py --push --history-scan \
       || echo "[$(ts)]   [WARN] cb-stock-dex flash 失败,继续"
@@ -299,18 +313,6 @@ fi
       echo "[$(ts)]   [WARN] stock compare 下载失败,继续"
     fi
 
-    echo "[$(ts)] xstocks-dune（只读 Dune 缓存，不 execute）..."
-    if $VENV xstocks-dune/download.py; then
-      mkdir -p /root/dashboard/public/json/xstocks-dune
-      cp -a xstocks-dune/output/json/xstocks_dune.json \
-        /root/dashboard/public/json/xstocks-dune/xstocks_dune.json \
-        || echo "[$(ts)]   [WARN] xstocks-dune json 镜像失败,继续"
-      $VENV xstocks-dune/flash.py --push \
-        || echo "[$(ts)]   [WARN] xstocks-dune flash 失败,继续"
-    else
-      echo "[$(ts)]   [WARN] xstocks-dune 失败,继续"
-    fi
-
     echo "[$(ts)] ton-trading-bots（只读 Dune xRocket 缓存，不 execute）..."
     if $VENV ton-trading-bots/download.py; then
       mkdir -p /root/dashboard/public/json/ton-trading-bots
@@ -326,9 +328,22 @@ fi
     echo "[$(ts)]   [WARN] robinhood-chain 失败,继续"
   fi
 
+  # 不放在 robinhood-chain 成功分支里：那一步失败时 xStocks 周成交也会停更。
+  echo "[$(ts)] xstocks-dune（只读 Dune 缓存，不 execute）..."
+  if $VENV xstocks-dune/download.py; then
+    mkdir -p /root/dashboard/public/json/xstocks-dune
+    cp -a xstocks-dune/output/json/xstocks_dune.json \
+      /root/dashboard/public/json/xstocks-dune/xstocks_dune.json \
+      || echo "[$(ts)]   [WARN] xstocks-dune json 镜像失败,继续"
+    $VENV xstocks-dune/flash.py --push \
+      || echo "[$(ts)]   [WARN] xstocks-dune flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] xstocks-dune 失败,继续"
+  fi
+
   # GMGN 需出网到 openapi.gmgn.ai（IPv4）；失败不阻断 misc。
-  # 快讯双通道：【实时日常报告】每日一条 + 过线另发【历史阈值警报】
-  # （|合计环比|≥15% 或 |单链环比|≥25%）；GMGN_FLASH_PUSH=0 可关。
+  # 只发过线稿：|合计环比|≥8% 或 |单链环比|≥15%。不发每日成交报价。
+  # GMGN_FLASH_PUSH=0 可关。
   echo "[$(ts)] gmgn(Meme 多链 24h volume TopN)..."
   if $VENV gmgn/download.py; then
     _gmgn_push="${GMGN_FLASH_PUSH:-}"
@@ -336,8 +351,8 @@ fi
       _gmgn_push="$(awk -F= '/^GMGN_FLASH_PUSH=/{v=$2} END{print v}' .env | tr -d '\"'\''')"
     fi
     if [ "${_gmgn_push:-1}" = "1" ]; then
-      echo "[$(ts)] gmgn flash → Lark（日常 + 阈值）..."
-      $VENV gmgn/flash.py --push || echo "[$(ts)]   [WARN] gmgn flash 推送失败,继续"
+      echo "[$(ts)] gmgn flash → Lark（只发过线）..."
+      $VENV gmgn/flash.py --push --threshold-only || echo "[$(ts)]   [WARN] gmgn flash 推送失败,继续"
     fi
     unset _gmgn_push
   else
@@ -424,10 +439,6 @@ fi
   else
     echo "[$(ts)]   [WARN] gua-spot 失败,继续"
   fi
-
-  echo "[$(ts)] quarter-returns 图（用已有 BTC/ETH 日价，无新请求）..."
-  $VENV quarter-returns/write_page.py \
-    || echo "[$(ts)]   [WARN] quarter-returns 图失败,继续"
 
   echo "[$(ts)] privacy-coins(CoinGecko Privacy Coins 板块,无 Dune)..."
   if $VENV privacy-coins/download.py; then
@@ -1021,8 +1032,19 @@ fi
     || echo "[$(ts)]   [WARN] lookonchain-week flash 失败,继续"
 
   echo "[$(ts)] 9/12 mining-shutdown-price(Bitmain+mempool+2Miners,跳过 BitInfoCharts)..."
-  $VENV mining-shutdown-price/run_all.py --skip-bitinfocharts \
-    || echo "[$(ts)]   [WARN] mining-shutdown-price 失败,继续"
+  if $VENV mining-shutdown-price/run_all.py --skip-bitinfocharts; then
+    mkdir -p /root/dashboard/public/json/mining-shutdown-price
+    cp -a mining-shutdown-price/output/json/mining_shutdown_price.json \
+      mining-shutdown-price/output/json/realtime_mining_shutdown_price_snapshot.json \
+      /root/dashboard/public/json/mining-shutdown-price/ \
+      || echo "[$(ts)]   [WARN] mining-shutdown-price json 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] mining-shutdown-price 失败,继续"
+  fi
+
+  echo "[$(ts)] 估值区间新闻(进入低估或高估各发一则)..."
+  $VENV btc-index/zone_flash.py --push \
+    || echo "[$(ts)]   [WARN] zone_flash 失败,继续"
 
   echo "[$(ts)] btc-hashprice(Firsthand USD/PH/s/日 + mempool 手续费占比)..."
   if $VENV btc-hashprice/download.py; then
@@ -1174,7 +1196,7 @@ fi
     echo "[$(ts)]   [WARN] bitfinex-btc-longs 失败,继续"
   fi
 
-  echo "[$(ts)] 11/12 派生 parquet → /root/outbox ..."
+  echo "[$(ts)] 11/12 派生 parquet(只转有变化的 JSON; 整库重写要用 --full) → /root/outbox ..."
   $VENV to_parquet_misc.py --modules btc-index crypto-treasuries options stablecoin mining-shutdown-price \
     || echo "[$(ts)]   [WARN] to_parquet_misc 失败,继续"
 

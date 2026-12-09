@@ -19,14 +19,20 @@ flock -w 21600 9 || { echo "[$(ts)] 等锁超时(另一个管道仍在跑),跳�
 
 # 高水位预检:磁盘将满 / outbox 未被本机拉走则本轮直接跳过(下载器内部也有护栏兜底)
 if ! $VENV _watermark.py --outbox /root/outbox >> "$LOG" 2>&1; then
-  echo "[$(ts)] 触发高水位,跳过本轮 tradfi(详见上一行)" >> "$LOG"; exit 0
+  echo "[$(ts)] 触发高水位,跳过本轮下载,仍镜像已有 JSON" >> "$LOG"
+  {
+    echo "[$(ts)] 水位不足,镜像 tradfi JSON ..."
+    $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only tradfi \
+      || echo "[$(ts)]   [WARN] tradfi 镜像失败"
+  } >> "$LOG" 2>&1
+  exit 0
 fi
 
 {
   echo "==================== [$(ts)] 每日 tradfi 开始 ===================="
   echo "[$(ts)] 1/6 下载 price(1d,4h,1h)+ OI + funding ..."
   $VENV tradfi/download.py --intervals 1d,4h,1h --workers 6
-  echo "[$(ts)] 2/6 派生 parquet(price/oi/funding)→ /root/outbox ..."
+  echo "[$(ts)] 2/6 派生 parquet(只转有变化的 JSON; 整库重写要用 --full)→ /root/outbox ..."
   $VENV tradfi/to_parquet.py
   echo "[$(ts)] 3/6 镜像 price json → dashboard(供网页,best-effort) ..."
   $VENV copy_to_dashboard.py --dest /root/dashboard/public/json \

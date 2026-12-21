@@ -303,20 +303,27 @@ fi
     echo "[$(ts)] robinhood-chain RWA flash → Lark..."
     $VENV robinhood-chain/rwa_flash.py --push --history-scan \
       || echo "[$(ts)]   [WARN] robinhood-chain RWA flash 失败,继续"
-    echo "[$(ts)] stock-token compare（只读 Dune 缓存，不执行）..."
-    if $VENV robinhood-chain/stock_compare_download.py; then
-      $VENV robinhood-chain/stock_compare_flash.py --push \
-        || echo "[$(ts)]   [WARN] stock compare flash 失败,继续"
-      mkdir -p /root/dashboard/public/json/robinhood-chain
-      cp -a robinhood-chain/output/json/stock_token_compare.json /root/dashboard/public/json/robinhood-chain/stock_token_compare.json \
-        || echo "[$(ts)]   [WARN] stock compare json 镜像失败,继续"
-      cp -a robinhood-chain/output/json/stock_compare.json /root/dashboard/public/json/robinhood-chain/stock_compare.json \
-        || echo "[$(ts)]   [WARN] stock compare page copy 失败,继续"
-    else
-      echo "[$(ts)]   [WARN] stock compare 下载失败,继续"
-    fi
   else
     echo "[$(ts)]   [WARN] robinhood-chain 失败,继续"
+  fi
+
+  # 标的对照只读 Dune 已有结果，不执行新查询。放在 run_all 之外，
+  # 否则 Dune 额度用完时，页面文件永远拷不过去。下载失败也照旧把上次文件镜像过去。
+  echo "[$(ts)] stock-token compare（只读 Dune 缓存，不执行）..."
+  if $VENV robinhood-chain/stock_compare_download.py; then
+    $VENV robinhood-chain/stock_compare_flash.py --push \
+      || echo "[$(ts)]   [WARN] stock compare flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] stock compare 下载失败,沿用上次文件"
+  fi
+  mkdir -p /root/dashboard/public/json/robinhood-chain
+  if [ -f robinhood-chain/output/json/stock_token_compare.json ]; then
+    cp -a robinhood-chain/output/json/stock_token_compare.json /root/dashboard/public/json/robinhood-chain/stock_token_compare.json \
+      || echo "[$(ts)]   [WARN] stock compare json 镜像失败,继续"
+  fi
+  if [ -f robinhood-chain/output/json/stock_compare.json ]; then
+    cp -a robinhood-chain/output/json/stock_compare.json /root/dashboard/public/json/robinhood-chain/stock_compare.json \
+      || echo "[$(ts)]   [WARN] stock compare page copy 失败,继续"
   fi
 
   # Dune 额度用完时 run_all 会失败。手续费和 Base 对照不走 Dune，不能跟着停。

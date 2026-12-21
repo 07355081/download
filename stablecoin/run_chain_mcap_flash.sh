@@ -10,5 +10,6 @@ ts() { date '+%Y-%m-%d %H:%M:%S'; }
 {
   echo "======== [$(ts)] chain-mcap-flash ========"
   $VENV stablecoin/chain_mcap_flash.py --push --history-scan
+  $VENV stablecoin/usdt_usdc_flash.py --push
   echo "[$(ts)] done"
 } >>"$LOG" 2>&1

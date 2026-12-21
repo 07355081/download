@@ -127,23 +127,41 @@ def build_news(doc: dict[str, Any]) -> str:
     )
 
 
-def evaluate(doc: dict[str, Any], state: dict[str, Any]) -> bool:
+def build_reverse_news(doc: dict[str, Any]) -> str:
+    """反向：ETH 市值重新超过 USDT。"""
+    usdt = doc["usdt"]
+    eth = doc["eth"]
+    btc = doc["btc"]
+    return as_news(
+        f"【历史阈值警报】\n"
+        f"吴说获悉，据吴说数据中心统计，"
+        f"Ethereum 市值约 {yi(float(eth['mcap_usd']))}，"
+        f"重新超过 Tether（USDT）的约 {yi(float(usdt['mcap_usd']))}；"
+        f"比特币约 {yi(float(btc['mcap_usd']))}。"
+        f"口径为 CoinGecko 流通市值，非 The Block。"
+        f"\n{PAGE}"
+    )
+
+
+def evaluate(doc: dict[str, Any], state: dict[str, Any]) -> str | None:
+    """返回 'up'（USDT 上穿 ETH）、'down'（ETH 重新超过 USDT）或 None。
+
+    冷启动只记基线；之后两个方向都报。
+    """
     over = bool(doc.get("usdt_over_eth"))
     cold = state.get("last_over") is None
-    if cold and over:
-        state["armed"] = False
-        state["last_over"] = over
-        return False
-    if not over:
-        state["armed"] = True
-        state["last_over"] = over
-        return False
-    armed = bool(state.get("armed", True))
+    prev = state.get("last_over")
     state["last_over"] = over
-    if armed:
+    if cold:
         state["armed"] = False
-        return True
-    return False
+        return None
+    if over == bool(prev):
+        return None
+    if over:
+        state["armed"] = False
+        return "up"
+    state["armed"] = True
+    return "down"
 
 
 def main() -> int:
@@ -154,16 +172,16 @@ def main() -> int:
     state = load_state()
     fire = evaluate(doc, state)
     day = str(doc.get("asof_day") or datetime.now(TZ_CN).date())
-    msg_id = f"usdt-over-eth-{day}"
+    msg_id = f"usdt-over-eth-{day}" if fire == "up" else f"eth-over-usdt-{day}"
     print(
         f"[usdt-eth-rank] over={doc.get('usdt_over_eth')} armed={state['armed']} "
         f"fire={fire} {msg_id}"
     )
     if not fire:
         save_state(state)
-        print("[skip] USDT 未从上方向下超过 ETH，不补历史")
+        print("[skip] 领先关系未翻转，不补历史")
         return 0
-    text = as_news(build_news(doc))
+    text = as_news(build_news(doc)) if fire == "up" else build_reverse_news(doc)
     print(msg_id)
     print(text)
     if msg_id in state["sentIds"]:

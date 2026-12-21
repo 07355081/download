@@ -109,6 +109,20 @@ def build_news(doc: dict[str, Any]) -> str:
     return f"{text}\n{PAGE}"
 
 
+def build_reverse_news(doc: dict[str, Any]) -> str:
+    """反向：BUIDL 重新超过 BENJI。"""
+    benji = fund(doc, "BENJI")
+    buidl = fund(doc, "BUIDL")
+    day = cn_day(str(doc.get("updated_at") or datetime.now(timezone.utc).isoformat()))
+    return as_news(
+        f"【历史阈值警报】\n"
+        f"吴说获悉，据吴说数据中心统计，截至 {day}，"
+        f"BlackRock BUIDL 在 Ethereum 上的链上市值约 {usd_zh(float(buidl['eth_usd']))}，"
+        f"重新超过 Franklin Templeton 旗下 BENJI 的约 {usd_zh(float(benji['eth_usd']))}。"
+        f"\n{PAGE}"
+    )
+
+
 def send_lark(webhook: str, secret: str | None, text: str) -> None:
     payload: dict[str, Any] = {"msg_type": "text", "content": {"text": as_news(text)}}
     if secret:
@@ -169,21 +183,24 @@ def main() -> int:
 
     leader = "BENJI" if benji > buidl else "BUIDL"
     day = str(doc.get("updated_at") or "")[:10]
-    msg_id = f"eth-mmf-benji-leads-{day}"
+    msg_id = (
+        f"eth-mmf-benji-leads-{day}" if leader == "BENJI" else f"eth-mmf-buidl-leads-{day}"
+    )
     state = load_state()
     prev = state.get("lastLeader")
-    crossed = prev == "BUIDL" and leader == "BENJI"
+    # 冷启动只记基线；之后两个方向翻转都报。
+    crossed = prev is not None and prev != leader
     print(
         f"[eth-mmf] json={path} BENJI={benji:.0f} BUIDL={buidl:.0f} "
         f"leader={leader} prev={prev} crossed={crossed}"
     )
     if not crossed and not args.force:
-        print("[skip] 未出现 BENJI 超过 BUIDL，不发")
+        print("[skip] 领先关系未翻转，不发")
         if args.push:
             state["lastLeader"] = leader
             save_state(state)
         return 0
-    text = build_news(doc)
+    text = build_news(doc) if leader == "BENJI" else build_reverse_news(doc)
     print("---")
     print(text)
     if not args.push:

@@ -450,6 +450,15 @@ def build_local(api_key: str) -> list[Episode]:
     add(price_vs_line("ma200", "200 周均线", spot_by, ma200, f"{BTC}/200-week-moving-average-heatmap", high_multiple=None))
     add(price_vs_line("sth-cost", "短期持有者成本", spot_by, sth, f"{BTC}/bitcoin-sth-realized-price", high_multiple=None))
 
+    # 实现价格三条：现价跌破、重新站上都要报，同一条线只记一次进出。
+    # 首跑只建基线，不把已经发生的跌破补成当天新闻。
+    realized = load_series("btc-index/coinglass/realized-price.json")
+    add(price_vs_line("realized-price", "实现价格", spot_by, realized, f"{BTC}/realized-price", high_multiple=None))
+    median_realized = load_series("btc-index/coinglass/median-realized-price.json")
+    add(price_vs_line("median-realized-price", "中位实现价格", spot_by, median_realized, f"{BTC}/median-realized-price", high_multiple=None))
+    lth_realized = load_series("btc-index/coinglass/bitcoin-lth-realized-price.json")
+    add(price_vs_line("lth-realized-price", "长期持有者实现价格", spot_by, lth_realized, f"{BTC}/bitcoin-lth-realized-price", high_multiple=None))
+
     if api_key:
         try:
             out.extend(build_cycle(api_key))
@@ -648,6 +657,11 @@ def main() -> int:
             print(f"[zone] {item.id} 跳过 {item.stale_note}")
             continue
         prev = episodes.get(item.id)
+        if prev is None:
+            # 冷启动：只建基线，不把已经发生的跌破/站上补成当天新闻。
+            episodes[item.id] = {"side": item.side, "label": item.label, "since": item.since, "day": item.day, "sent": True}
+            print(f"[zone] {item.id} 冷启动建基线 {item.label} since {item.since}")
+            continue
         if item.id in seen or same_episode(prev, item):
             episodes[item.id] = {"side": item.side, "label": item.label, "since": item.since, "day": item.day, "sent": True}
             print(f"[zone] {item.id} 已发 {item.label} since {item.since}")

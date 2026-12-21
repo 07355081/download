@@ -114,8 +114,9 @@ def append_log(stamp: str, msg_id: str, ok: bool, text: str) -> None:
         handle.write(line + "\n")
 
 
-def load_doc() -> dict[str, Any]:
-    for path in JSON_CANDIDATES:
+def load_doc(explicit: str = "") -> dict[str, Any]:
+    paths = [Path(explicit)] if explicit else JSON_CANDIDATES
+    for path in paths:
         if path.is_file():
             doc = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(doc, dict) and isinstance(doc.get("latest"), dict):
@@ -124,9 +125,73 @@ def load_doc() -> dict[str, Any]:
     raise FileNotFoundError("找不到 pm_weekly.json")
 
 
-def yi(usd: float) -> str:
-    return f"{usd / 1e8:.2f} 亿美元"
+def load_history(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = doc.get("data")
+    if not isinstance(rows, list):
+        return []
+    clean = [
+        r
+        for r in rows
+        if isinstance(r, dict) and isinstance(r.get("time"), str) and isinstance(r.get("volume"), list)
+    ]
+    clean.sort(key=lambda r: str(r["time"]))
+    return clean
 
+
+def venue_usd(row: dict[str, Any], name: str) -> float | None:
+    for item in row.get("volume") or []:
+        if isinstance(item, dict) and item.get("name") == name:
+            usd = item.get("usd")
+            if isinstance(usd, (int, float)):
+                return float(usd)
+    return None
+
+
+def detect_lead_flip(history: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Kalshi 与 Polymarket 近 7 日成交领先关系翻转才返回。"""
+    if len(history) < 2:
+        return None
+    cur, prev = history[-1], history[-2]
+    a_now, b_now = venue_usd(cur, "Kalshi"), venue_usd(cur, "Polymarket")
+    a_prev, b_prev = venue_usd(prev, "Kalshi"), venue_usd(prev, "Polymarket")
+    if None in (a_now, b_now, a_prev, b_prev):
+        return None
+    now_side = a_now > b_now
+    prev_side = a_prev > b_prev
+    if now_side == prev_side:
+        return None
+    return {
+        "cur": cur,
+        "prev": prev,
+        "kalshi": a_now,
+        "poly": b_now,
+        "kalshi_prev": a_prev,
+        "poly_prev": b_prev,
+        "kalshi_leads": now_side,
+    }
+
+
+def build_flip_text(event: dict[str, Any]) -> str:
+    day = str(event["cur"]["time"])
+    year, month, date = day.split("-")
+    if event["kalshi_leads"]:
+        head = (
+            f"据吴说数据中心统计，截至 {year} 年 {int(month)} 月 {int(date)} 日，"
+            f"Kalshi 近 7 日名义成交约 {yi(event['kalshi'])}，"
+            f"超过 Polymarket 的约 {yi(event['poly'])}。"
+        )
+    else:
+        head = (
+            f"据吴说数据中心统计，截至 {year} 年 {int(month)} 月 {int(date)} 日，"
+            f"Polymarket 近 7 日名义成交约 {yi(event['poly'])}，"
+            f"超过 Kalshi 的约 {yi(event['kalshi'])}。"
+        )
+    return as_news(
+        f"【历史阈值警报】\n{head}"
+        f"上一数据日 Kalshi 约 {yi(event['kalshi_prev'])}、Polymarket 约 {yi(event['poly_prev'])}，"
+        f"领先方向与最新一日相反。口径为 DefiLlama 预测市场近 7 日名义成交。"
+        f"\n{PAGE}"
+    )
 
 def bits(rows: list[Any], limit: int = 3) -> str:
     parts = []
@@ -138,6 +203,10 @@ def bits(rows: list[Any], limit: int = 3) -> str:
         if name and isinstance(usd, (int, float)):
             parts.append(f"{name} 约 {yi(float(usd))}")
     return "、".join(parts)
+
+
+def yi(usd: float) -> str:
+    return f"{usd / 1e8:.2f} 亿美元"
 
 
 def build_news(latest: dict[str, Any]) -> str:
@@ -163,9 +232,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--push", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--json", default="", help="覆盖 JSON 路径")
     args = parser.parse_args()
     try:
-        doc = load_doc()
+        doc = load_doc(args.json)
     except (OSError, json.JSONDecodeError, FileNotFoundError) as exc:
         print(f"[ERROR] 读数失败: {exc}", file=sys.stderr)
         return 1
@@ -177,9 +247,18 @@ def main() -> int:
     msg_id = f"pm-weekly-{day}"
     text = build_news(latest)
     state = load_state()
+    history = load_history(doc)
+    cold = state.get("lastDay") is None
+    flip = None if cold else detect_lead_flip(history)
+    flip_id = f"pm-kalshi-poly-flip-{day}" if flip else ""
+    flip_text = build_flip_text(flip) if flip else ""
     print("---")
-    print(f"id={msg_id} already={msg_id in state['sentIds']}")
+    print(f"id={msg_id} already={msg_id in state['sentIds']} cold={cold}")
     print(text)
+    if flip:
+        print("---")
+        print(f"id={flip_id} already={flip_id in state['sentIds']}")
+        print(flip_text)
     if not args.push:
         print("\n[dry-run] 未推送")
         return 0
@@ -189,23 +268,29 @@ def main() -> int:
     if not webhook:
         print("[ERROR] 未配置 LARK_ALERT_WEBHOOK", file=sys.stderr)
         return 2
-    if msg_id in state["sentIds"] and not args.force:
-        print(f"[skip] already {msg_id}")
-        return 0
     stamp = datetime.now(TZ_CN).strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        send_lark_text(webhook, secret, text)
-    except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
-        print(f"[ERROR] Lark 失败: {exc}", file=sys.stderr)
-        append_log(stamp, msg_id, False, text)
-        return 1
-    print(f"[pushed] {msg_id}")
-    if msg_id not in state["sentIds"]:
-        state["sentIds"].append(msg_id)
+    failures = 0
+    for item_id, item_text in [(msg_id, text), (flip_id, flip_text)]:
+        if not item_id:
+            continue
+        if item_id in state["sentIds"] and not args.force:
+            print(f"[skip] already {item_id}")
+            continue
+        try:
+            send_lark_text(webhook, secret, item_text)
+        except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
+            print(f"[ERROR] Lark 失败 {item_id}: {exc}", file=sys.stderr)
+            append_log(stamp, item_id, False, item_text)
+            failures += 1
+            continue
+        print(f"[pushed] {item_id}")
+        if item_id not in state["sentIds"]:
+            state["sentIds"].append(item_id)
+        append_log(stamp, item_id, True, item_text)
     state["sentIds"] = state["sentIds"][-200:]
+    state["lastDay"] = day
     save_state(state)
-    append_log(stamp, msg_id, True, text)
-    return 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

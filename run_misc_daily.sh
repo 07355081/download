@@ -11,7 +11,8 @@
 #   / protocol-revenue-ytd(DefiLlama 观察名单 YTD 收入榜近似;日常+阈值 Lark;非 CoinGecko API)
 #   / mining-shutdown-price(Bitmain 实时 + mempool BTC 历史 + 2Miners;跳过 BitInfoCharts)
 #   / cex-asset&vol(CoinGecko 成交量 + DefiLlama USD/BTC 储备;中间产物在 cache/,发布 output/json)
-# 流程:增量下载 → csv_to_json(json 留 output/json)→ 派生 parquet 进 /root/outbox(供本机 rsync 拉走)
+# 流程:增量下载 → csv_to_json(json 留 output/json)→ 派生 parquet 进 /root/outbox(供本机 rsync 拉走)。
+# parquet 扫描全部含 output/json 的模块,不只原来的 5 个;coinglass 与 tradfi 仍走各自的 to_parquet。
 #       → copy_to_dashboard 逐模块镜像 json 到 dashboard(供网页,mirror-delete 仅作用于各自目录)。
 # 目录索引/数据契约(_indexes/ + _manifest.json)不在这里刷,由当天最后的 tradfi 管道统一收尾。
 # 增量口径:btc-index recheck-days=2;treasuries --mode web(只精修 top 实体,其余靠 cache 保留);
@@ -80,6 +81,10 @@ fi
   echo "[$(ts)] stablecoin chain-mcap flash → Lark..."
   $VENV stablecoin/chain_mcap_flash.py --push --history-scan \
     || echo "[$(ts)]   [WARN] chain-mcap flash 失败,继续"
+
+  echo "[$(ts)] stablecoin usdt-usdc flash → Lark（USDT/USDC 交叉、合计整数关、Tron 与以太坊交叉）..."
+  $VENV stablecoin/usdt_usdc_flash.py --push \
+    || echo "[$(ts)]   [WARN] usdt-usdc flash 失败,继续"
 
   echo "[$(ts)] usdg-sol-usde flash → Lark（USDG 新穿 30 亿或 Solana USDe 日≥10 倍，首日建线）..."
   $VENV stablecoin/usdg_sol_usde_flash.py --push \
@@ -165,6 +170,16 @@ fi
     2>/dev/null || echo "[$(ts)]   [WARN] hip3_oi_share json 镜像失败,继续"
   cp -a hyperliquid/output/json/tradexyz_oi.json /root/dashboard/public/json/hyperliquid/tradexyz_oi.json \
     2>/dev/null || echo "[$(ts)]   [WARN] tradexyz_oi json 镜像失败,继续"
+  echo "[$(ts)] whale-net-long flash → Lark（年内净多新高 / 净多翻净空）..."
+  if $VENV hyperliquid/whale_net_long_download.py; then
+    cp -a hyperliquid/output/json/whale_net_long.json \
+      /root/dashboard/public/json/hyperliquid/whale_net_long.json \
+      2>/dev/null || echo "[$(ts)]   [WARN] whale_net_long json 镜像失败,继续"
+    $VENV hyperliquid/whale_net_long_flash.py --push \
+      || echo "[$(ts)]   [WARN] whale-net-long flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] whale-net-long download 失败,继续"
+  fi
 
   echo "[$(ts)] cb-stock-dex(Dune 8958296, Base 上 Coinbase 股票代币)..."
   if $VENV cb-stock-dex/download.py; then
@@ -181,6 +196,9 @@ fi
 
   echo "[$(ts)] dex-fees(DefiLlama Dexs+Launchpad 月度手续费,无 Dune)..."
   $VENV dex-fees/download.py || echo "[$(ts)]   [WARN] dex-fees 失败,继续"
+  echo "[$(ts)] dex-fees leader flash → Lark（月手续费第一名易主）..."
+  $VENV dex-fees/leader_flash.py --push \
+    || echo "[$(ts)]   [WARN] dex-fees leader flash 失败,继续"
 
   echo "[$(ts)] uniswap-volume(DefiLlama Uniswap v2/v3/v4 日成交量,无 Dune)..."
   $VENV uniswap-volume/download.py || echo "[$(ts)]   [WARN] uniswap-volume 失败,继续"
@@ -279,24 +297,9 @@ fi
 
   echo "[$(ts)] 8/12 robinhood-chain(自有窄查询超 20h;贵查询 7~14 天才自跑;DefiLlama 手续费)..."
   if $VENV robinhood-chain/run_all.py; then
-    echo "[$(ts)] robinhood-chain fees flash → Lark..."
-    $VENV robinhood-chain/fees_flash.py --push --history-scan \
-      || echo "[$(ts)]   [WARN] robinhood-chain fees flash 失败,继续"
     echo "[$(ts)] robinhood-chain activity wow flash → Lark..."
     $VENV robinhood-chain/activity_flash.py --push --history-scan \
       || echo "[$(ts)]   [WARN] robinhood-chain activity flash 失败,继续"
-    echo "[$(ts)] robinhood-chain RH vs Base 日交易笔数(GrowThePie) → Lark..."
-    if $VENV robinhood-chain/rh_base_tx_download.py; then
-      $VENV robinhood-chain/rh_base_tx_flash.py --push \
-        || echo "[$(ts)]   [WARN] rh-base-tx flash 失败,继续"
-      mkdir -p /root/dashboard/public/json/robinhood-chain
-      cp -a robinhood-chain/output/json/rh_base_txcount.json /root/dashboard/public/json/robinhood-chain/rh_base_txcount.json \
-        || echo "[$(ts)]   [WARN] rh-base-tx copy 失败,继续"
-      cp -a robinhood-chain/output/json/rh_base_tx.json /root/dashboard/public/json/robinhood-chain/rh_base_tx.json \
-        || echo "[$(ts)]   [WARN] rh-base-tx page copy 失败,继续"
-    else
-      echo "[$(ts)]   [WARN] rh-base-tx download 失败,继续"
-    fi
     echo "[$(ts)] robinhood-chain RWA flash → Lark..."
     $VENV robinhood-chain/rwa_flash.py --push --history-scan \
       || echo "[$(ts)]   [WARN] robinhood-chain RWA flash 失败,继续"
@@ -312,20 +315,43 @@ fi
     else
       echo "[$(ts)]   [WARN] stock compare 下载失败,继续"
     fi
-
-    echo "[$(ts)] ton-trading-bots（只读 Dune xRocket 缓存，不 execute）..."
-    if $VENV ton-trading-bots/download.py; then
-      mkdir -p /root/dashboard/public/json/ton-trading-bots
-      cp -a ton-trading-bots/output/json/ton_trading_bots.json \
-        /root/dashboard/public/json/ton-trading-bots/ton_trading_bots.json \
-        || echo "[$(ts)]   [WARN] ton-trading-bots json 镜像失败,继续"
-      $VENV ton-trading-bots/flash.py --push \
-        || echo "[$(ts)]   [WARN] ton-trading-bots flash 失败,继续"
-    else
-      echo "[$(ts)]   [WARN] ton-trading-bots 失败,继续"
-    fi
   else
     echo "[$(ts)]   [WARN] robinhood-chain 失败,继续"
+  fi
+
+  # Dune 额度用完时 run_all 会失败。手续费和 Base 对照不走 Dune，不能跟着停。
+  echo "[$(ts)] robinhood-chain fees(DefiLlama，无 Dune)..."
+  if $VENV robinhood-chain/download_fees.py; then
+    mkdir -p /root/dashboard/public/json/robinhood-chain
+    cp -a robinhood-chain/output/json/rh_fees_daily.json /root/dashboard/public/json/robinhood-chain/rh_fees_daily.json \
+      || echo "[$(ts)]   [WARN] rh-fees copy 失败,继续"
+    $VENV robinhood-chain/fees_flash.py --push --history-scan \
+      || echo "[$(ts)]   [WARN] robinhood-chain fees flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] robinhood-chain fees 失败,继续"
+  fi
+  echo "[$(ts)] robinhood-chain RH vs Base 日交易笔数(GrowThePie)..."
+  if $VENV robinhood-chain/rh_base_tx_download.py; then
+    $VENV robinhood-chain/rh_base_tx_flash.py --push \
+      || echo "[$(ts)]   [WARN] rh-base-tx flash 失败,继续"
+    mkdir -p /root/dashboard/public/json/robinhood-chain
+    cp -a robinhood-chain/output/json/rh_base_txcount.json /root/dashboard/public/json/robinhood-chain/rh_base_txcount.json \
+      || echo "[$(ts)]   [WARN] rh-base-tx copy 失败,继续"
+    cp -a robinhood-chain/output/json/rh_base_tx.json /root/dashboard/public/json/robinhood-chain/rh_base_tx.json \
+      || echo "[$(ts)]   [WARN] rh-base-tx page copy 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] rh-base-tx download 失败,继续"
+  fi
+  echo "[$(ts)] ton-trading-bots（只读 Dune xRocket 缓存，不 execute）..."
+  if $VENV ton-trading-bots/download.py; then
+    mkdir -p /root/dashboard/public/json/ton-trading-bots
+    cp -a ton-trading-bots/output/json/ton_trading_bots.json \
+      /root/dashboard/public/json/ton-trading-bots/ton_trading_bots.json \
+      || echo "[$(ts)]   [WARN] ton-trading-bots json 镜像失败,继续"
+    $VENV ton-trading-bots/flash.py --push \
+      || echo "[$(ts)]   [WARN] ton-trading-bots flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] ton-trading-bots 失败,继续"
   fi
 
   # 不放在 robinhood-chain 成功分支里：那一步失败时 xStocks 周成交也会停更。
@@ -536,6 +562,9 @@ fi
 
   echo "[$(ts)] cb-base-stock-dex(Coinbase 股票代币 Base 池子 24h 成交,无 Dune)..."
   if $VENV cb-base-stock-dex/download.py; then
+    mkdir -p /root/dashboard/public/json/cb-base-stock-dex
+    cp -a cb-base-stock-dex/output/json/daily.json /root/dashboard/public/json/cb-base-stock-dex/daily.json \
+      || echo "[$(ts)]   [WARN] cb-base-stock-dex json 镜像失败,继续"
     echo "[$(ts)] cb-base-stock-dex flash → Lark..."
     $VENV cb-base-stock-dex/flash.py --push --history-scan \
       || echo "[$(ts)]   [WARN] cb-base-stock-dex flash 失败,继续"
@@ -645,6 +674,8 @@ fi
     mkdir -p /root/dashboard/public/json/crypto-indices
     cp -a crypto-indices/output/json/history.json /root/dashboard/public/json/crypto-indices/history.json \
       || echo "[$(ts)]   [WARN] crypto-indices json 镜像失败,继续"
+    $VENV crypto-indices/flash.py --push \
+      || echo "[$(ts)]   [WARN] crypto-indices flash 失败,继续"
   else
     echo "[$(ts)]   [WARN] crypto-indices 失败,继续"
   fi
@@ -1038,6 +1069,9 @@ fi
       mining-shutdown-price/output/json/realtime_mining_shutdown_price_snapshot.json \
       /root/dashboard/public/json/mining-shutdown-price/ \
       || echo "[$(ts)]   [WARN] mining-shutdown-price json 镜像失败,继续"
+    echo "[$(ts)] 关机价阈值 flash → Lark（跌破/站上最高效矿机关机价）..."
+    $VENV mining-shutdown-price/shutdown_price_flash.py --push \
+      || echo "[$(ts)]   [WARN] shutdown-price flash 失败,继续"
   else
     echo "[$(ts)]   [WARN] mining-shutdown-price 失败,继续"
   fi
@@ -1078,10 +1112,22 @@ fi
   echo "[$(ts)] binance-assets flash → Lark（仅标注总资产单日/两日骤降）..."
   $VENV cex-reserve/binance_assets_flash.py --push \
     || echo "[$(ts)]   [WARN] binance-assets flash 失败,继续"
+  echo "[$(ts)] cex-rank flash → Lark（日储备/现货/合约第一名易主）..."
+  $VENV cex-rank/flash.py --push \
+    || echo "[$(ts)]   [WARN] cex-rank flash 失败,继续"
 
   echo "[$(ts)] hl-cex-share flash(HL 占 CEX 合约样本月度占比 ATH 新闻)..."
   $VENV perp-volume/hl_cex_share_flash.py --push \
     || echo "[$(ts)]   [WARN] hl-cex-share flash 失败,继续"
+
+  echo "[$(ts)] us-cpi(BLS 公开月度 CPI，不推 Lark)..."
+  if $VENV us-cpi/flash.py; then
+    mkdir -p /root/dashboard/public/json/us-cpi
+    cp -a us-cpi/output/json/us_cpi.json /root/dashboard/public/json/us-cpi/us_cpi.json \
+      || echo "[$(ts)]   [WARN] us-cpi json 镜像失败,继续"
+  else
+    echo "[$(ts)]   [WARN] us-cpi 失败,继续"
+  fi
 
   echo "[$(ts)] perp-dex-share(PerpFinder Perp DEX 月成交 + CoinGecko HL 份额)..."
   if $VENV perp-dex-share/flash.py --push; then
@@ -1123,6 +1169,18 @@ fi
       || echo "[$(ts)]   [WARN] eth-mmf flash 失败,继续"
   else
     echo "[$(ts)]   [WARN] eth-mmf 失败,继续"
+  fi
+
+  echo "[$(ts)] futures-long-short(BTC/ETH 全网账户多空日频，穿越 50% 才发)..."
+  if $VENV futures-long-short/download.py; then
+    mkdir -p /root/dashboard/public/json/futures-long-short
+    cp -a futures-long-short/output/json/futures_long_short.json \
+      /root/dashboard/public/json/futures-long-short/futures_long_short.json \
+      || echo "[$(ts)]   [WARN] futures-long-short json 镜像失败,继续"
+    $VENV futures-long-short/flash.py --push \
+      || echo "[$(ts)]   [WARN] futures-long-short flash 失败,继续"
+  else
+    echo "[$(ts)]   [WARN] futures-long-short 失败,继续"
   fi
 
   echo "[$(ts)] protocol-revenue-ex（DefiLlama 近一年收入，不含稳定币发行商和公链）..."
@@ -1196,8 +1254,8 @@ fi
     echo "[$(ts)]   [WARN] bitfinex-btc-longs 失败,继续"
   fi
 
-  echo "[$(ts)] 11/12 派生 parquet(只转有变化的 JSON; 整库重写要用 --full) → /root/outbox ..."
-  $VENV to_parquet_misc.py --modules btc-index crypto-treasuries options stablecoin mining-shutdown-price \
+  echo "[$(ts)] 11/12 派生 parquet(全部已落盘模块,只转有变化的 JSON; 整库重写要用 --full) → /root/outbox ..."
+  $VENV to_parquet_misc.py \
     || echo "[$(ts)]   [WARN] to_parquet_misc 失败,继续"
 
   echo "[$(ts)] 12/12 镜像 json → dashboard(供网页) ..."

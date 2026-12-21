@@ -1,10 +1,11 @@
-"""Deribit 上 BTC、ETH 最近一个到期日的期权。
+"""Deribit 上 BTC、ETH 的期权到期数据。
 
-用已经在拉的 CoinGlass /api/option/max-pain。
-每个到期日有张数、Put/Call、最大痛点、名义价值。
-再算这个到期日占该币全部期权持仓的比例，以及全部持仓较前一日的升降。
+用已经在拉的 CoinGlass /api/option/max-pain。每个到期日有张数、Put/Call、
+最大痛点、名义价值。
 
-成交热度和 Gex 这个接口没有，不写进结果。
+每天落两份口径：
+  - btc / eth：最近一个到期日（原有字段，保留给旧读数）
+  - btc_week / eth_week：最近一个周五到期（周到期），Lark 日常稿和阈值都读这个
 
 2026-10-15 的最近到期必须仍是 2026-10-16 的 BTC，张数约 18117，最大痛点 83000。
 这只是核对计算没写错，不是去重现 9 月 4 日那篇旧稿。
@@ -35,6 +36,7 @@ CHECK_DAY = "2026-10-15"
 CHECK_EXPIRY = "2026-10-16"
 CHECK_BTC_CONTRACTS = 18117.0
 CHECK_BTC_PAIN = 83000
+FRIDAY = 4
 
 
 def now_iso() -> str:
@@ -59,21 +61,37 @@ def num(value: object) -> float:
         return 0.0
 
 
-def front_row(batch: list[dict], day: str) -> dict | None:
-    code = day_code(day)
-    future = [row for row in batch if str(row.get("date") or "") >= code]
-    if not future:
-        return None
-    row = min(future, key=lambda item: str(item.get("date")))
+def is_friday(day: str) -> bool:
+    return datetime.strptime(day, "%Y-%m-%d").weekday() == FRIDAY
+
+
+def batch_totals(batch: list[dict]) -> dict[str, float]:
+    total_contracts = 0.0
+    total_notional = 0.0
+    total_call = 0.0
+    total_put = 0.0
+    for item in batch:
+        c = num(item.get("call_open_interest"))
+        p = num(item.get("put_open_interest"))
+        total_call += c
+        total_put += p
+        total_contracts += c + p
+        total_notional += num(item.get("call_open_interest_notional")) + num(item.get("put_open_interest_notional"))
+    return {
+        "total_contracts": round(total_contracts, 1),
+        "total_notional": int(round(total_notional)),
+        "total_call": round(total_call, 1),
+        "total_put": round(total_put, 1),
+    }
+
+
+def build_row(row: dict, totals: dict[str, float]) -> dict:
     call = num(row.get("call_open_interest"))
     put = num(row.get("put_open_interest"))
     notional = num(row.get("call_open_interest_notional")) + num(row.get("put_open_interest_notional"))
-    total_contracts = 0.0
-    total_notional = 0.0
-    for item in batch:
-        total_contracts += num(item.get("call_open_interest")) + num(item.get("put_open_interest"))
-        total_notional += num(item.get("call_open_interest_notional")) + num(item.get("put_open_interest_notional"))
     pain = num(row.get("max_pain_price"))
+    total_contracts = totals["total_contracts"]
+    total_call = totals["total_call"]
     return {
         "expiry": decode_code(str(row.get("date"))),
         "contracts": round(call + put, 1),
@@ -83,9 +101,44 @@ def front_row(batch: list[dict], day: str) -> dict | None:
         "max_pain": int(pain) if pain else None,
         "notional": int(round(notional)),
         "share": round((call + put) / total_contracts, 4) if total_contracts else None,
-        "total_contracts": round(total_contracts, 1),
-        "total_notional": int(round(total_notional)),
+        "total_contracts": total_contracts,
+        "total_notional": totals["total_notional"],
+        # 全部到期合计 put/call。最近到期 PCR 噪声大，阈值条改用这个。
+        "total_call": total_call,
+        "total_put": totals["total_put"],
+        "total_pcr": round(totals["total_put"] / total_call, 4) if total_call else None,
     }
+
+
+def front_row(batch: list[dict], day: str) -> dict | None:
+    """最近一个到期日，保持原有口径。"""
+    code = day_code(day)
+    future = [row for row in batch if str(row.get("date") or "") >= code]
+    if not future:
+        return None
+    row = min(future, key=lambda item: str(item.get("date")))
+    return build_row(row, batch_totals(batch))
+
+
+def weekly_row(batch: list[dict], day: str) -> dict | None:
+    """最近一个周五到期（周到期）。当天是周五就用当天。"""
+    code = day_code(day)
+    fridays: list[tuple[str, dict]] = []
+    for row in batch:
+        raw = str(row.get("date") or "")
+        if len(raw) != 6 or not raw.isdigit() or raw < code:
+            continue
+        try:
+            iso = decode_code(raw)
+        except ValueError:
+            continue
+        if not is_friday(iso):
+            continue
+        fridays.append((iso, row))
+    if not fridays:
+        return None
+    _iso, row = min(fridays, key=lambda item: item[0])
+    return build_row(row, batch_totals(batch))
 
 
 def batches_by_day(path: Path) -> dict[str, list[dict]]:
@@ -121,7 +174,14 @@ def history_from_cache(folder: Path) -> list[dict]:
         eth_row = front_row(eth[day], day)
         if not btc_row or not eth_row:
             continue
-        rows.append({"time": day, "btc": btc_row, "eth": eth_row})
+        row = {"time": day, "btc": btc_row, "eth": eth_row}
+        btc_week = weekly_row(btc[day], day)
+        eth_week = weekly_row(eth[day], day)
+        if btc_week:
+            row["btc_week"] = btc_week
+        if eth_week:
+            row["eth_week"] = eth_week
+        rows.append(row)
     return rows
 
 
@@ -158,16 +218,27 @@ def main() -> None:
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     try:
-        btc_live = front_row(live_batch("BTC"), today)
+        btc_batch = live_batch("BTC")
         time.sleep(0.4)
-        eth_live = front_row(live_batch("ETH"), today)
+        eth_batch = live_batch("ETH")
+        btc_live = front_row(btc_batch, today)
+        eth_live = front_row(eth_batch, today)
+        btc_week = weekly_row(btc_batch, today)
+        eth_week = weekly_row(eth_batch, today)
     except Exception as exc:  # noqa: BLE001
         print(f"[options-expiry] 当天接口失败，先用缓存: {exc}", flush=True)
         btc_live = None
         eth_live = None
+        btc_week = None
+        eth_week = None
     if btc_live and eth_live:
+        live = {"time": today, "btc": btc_live, "eth": eth_live}
+        if btc_week:
+            live["btc_week"] = btc_week
+        if eth_week:
+            live["eth_week"] = eth_week
         history = [row for row in history if row["time"] != today]
-        history.append({"time": today, "btc": btc_live, "eth": eth_live})
+        history.append(live)
         history.sort(key=lambda row: row["time"])
 
     latest = history[-1]
@@ -178,10 +249,14 @@ def main() -> None:
         "history": history,
     }
     OUT_PATH.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    week_btc = latest.get("btc_week") or {}
+    week_eth = latest.get("eth_week") or {}
     print(
         f"[options-expiry] days={len(history)} as_of={latest['time']} "
         f"btc={latest['btc']['expiry']} {latest['btc']['contracts']} "
-        f"eth={latest['eth']['expiry']} {latest['eth']['contracts']} -> {OUT_PATH}",
+        f"eth={latest['eth']['expiry']} {latest['eth']['contracts']} "
+        f"week_btc={week_btc.get('expiry')} {week_btc.get('contracts')} "
+        f"week_eth={week_eth.get('expiry')} {week_eth.get('contracts')} -> {OUT_PATH}",
         flush=True,
     )
 

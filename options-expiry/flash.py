@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Deribit 最近到期的 BTC、ETH 期权 → Lark。
+"""Deribit 周到期（最近一个周五到期）的 BTC、ETH 期权 → Lark。
 
-- 最新快照：【实时日常报告】
+- 最新快照：【实时日常报告】，写最近一个周五到期的期权，不是周一到周四的小到期
 - 若网页那条同一天已经发出，不再发第二条日常
-- 最近到期占持仓达到 15%，或总持仓较前一日增减达到 20%：【历史阈值警报】
-- 总持仓或最近到期占比创历史新高：同一条再加【特殊警报】
-- 只看最新一天，不回扫旧日期，不补推 9 月 4 日那篇
+- 周到期占该币持仓首次达到 15%，或该币全部持仓较前一日增减达到 20%：【历史阈值警报】
+- 全部持仓或周到期占比创历史新高：同一条再加【特殊警报】
+- 全部到期合计 PCR 穿过 1：单独一条【历史阈值警报】
+- 只看最新一天，不回扫旧日期，不补推历史
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ DASHBOARD_URL = "https://data.wublock123.com/dashboard/options"
 MIN_PRIOR = 30
 SHARE_THRESHOLD = 0.15
 MOVE_THRESHOLD = 0.20
+WEEK_KEYS = {"btc": "btc_week", "eth": "eth_week"}
 
 
 def _ensure_lark_copy() -> None:
@@ -54,7 +56,8 @@ def _ensure_lark_copy() -> None:
 
 
 _ensure_lark_copy()
-from lark_copy import as_news
+from lark_copy import as_news  # noqa: E402
+
 
 def load_env_file(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
@@ -120,6 +123,12 @@ def move_text(cur: float, prev: float) -> str:
     return f"{direction} {abs(change) * 100:.1f}%"
 
 
+def week_row(row: dict[str, Any], asset: str) -> dict[str, Any] | None:
+    """取周到期那一行；老快照没有这个字段时退回最近到期。"""
+    value = row.get(WEEK_KEYS[asset])
+    return value if isinstance(value, dict) else None
+
+
 def leg(name: str, row: dict[str, Any], prev: dict[str, Any] | None) -> str:
     pcr = row.get("pcr")
     pcr_text = "看涨仓位为 0，未计算 Put/Call Ratio" if pcr is None else f"Put/Call Ratio {float(pcr):.2f}"
@@ -131,18 +140,21 @@ def leg(name: str, row: dict[str, Any], prev: dict[str, Any] | None) -> str:
     if prev is not None:
         oi = f"全部持仓较前一日{move_text(float(row['total_contracts']), float(prev['total_contracts']))}。"
     return (
-        f"{cn_day(str(row['expiry']))}到期的 {name} 期权未平仓 {contracts(float(row['contracts']))}，"
+        f"{cn_day(str(row['expiry']))}到期的 {name} 周到期期权未平仓 {contracts(float(row['contracts']))}，"
         f"{pcr_text}，{pain_text}，名义价值约 {notional(int(row['notional']))}，{share_text}。{oi}"
     )
 
 
 def core(row: dict[str, Any], prev: dict[str, Any] | None) -> str:
-    btc_prev = None if prev is None else prev.get("btc")
-    eth_prev = None if prev is None else prev.get("eth")
+    btc_prev = None if prev is None else week_row(prev, "btc")
+    eth_prev = None if prev is None else week_row(prev, "eth")
+    btc = week_row(row, "btc") or row["btc"]
+    eth = week_row(row, "eth") or row["eth"]
     return (
         f"据吴说数据中心统计，截至 {cn_day(str(row['time']))}，"
-        f"{leg('BTC', row['btc'], btc_prev if isinstance(btc_prev, dict) else None)}"
-        f"{leg('ETH', row['eth'], eth_prev if isinstance(eth_prev, dict) else None)}"
+        f"{leg('BTC', btc, btc_prev)}"
+        f"{leg('ETH', eth, eth_prev)}"
+        f"口径为最近一个周五到期的周到期合约。"
         f"\n{DASHBOARD_URL}"
     )
 
@@ -151,29 +163,45 @@ def prior_rows(rows: list[dict[str, Any]], day: str) -> list[dict[str, Any]]:
     return [row for row in rows if str(row.get("time")) < day]
 
 
-def is_new_high(rows: list[dict[str, Any]], day: str, asset: str, field: str) -> bool:
+def is_new_high(rows: list[dict[str, Any]], day: str, asset: str, field: str) -> tuple[bool, str | None]:
+    """周到期口径下，该币全部持仓或周到期占比是否创序列新高。返回 (是否新高, 到期日)。"""
     prior = prior_rows(rows, day)
     if len(prior) < MIN_PRIOR:
-        return False
+        return False, None
     values = []
     for row in prior:
-        asset_row = row.get(asset)
+        asset_row = week_row(row, asset)
         if isinstance(asset_row, dict) and isinstance(asset_row.get(field), (int, float)):
             values.append(float(asset_row[field]))
-    current = rows[-1].get(asset) if rows else None
+    current = week_row(rows[-1], asset) if rows else None
     if not isinstance(current, dict) or not isinstance(current.get(field), (int, float)):
-        return False
+        return False, None
     if len(values) < MIN_PRIOR:
-        return False
-    return float(current[field]) > max(values)
+        return False, None
+    return float(current[field]) > max(values), str(current.get("expiry") or "") or None
+
+
+def share_cross(row: dict[str, Any], asset: str) -> dict[str, Any] | None:
+    """周到期占持仓首次达到 15%。同一个周五到期只报一次。"""
+    week = week_row(row, asset)
+    if not isinstance(week, dict):
+        return None
+    share = week.get("share")
+    if not isinstance(share, (int, float)) or float(share) < SHARE_THRESHOLD:
+        return None
+    return {
+        "asset": asset,
+        "expiry": str(week.get("expiry")),
+        "share": float(share),
+        "contracts": week.get("contracts"),
+        "day": str(row.get("time")),
+    }
 
 
 def share_hit(row: dict[str, Any]) -> bool:
     for asset in ("btc", "eth"):
-        asset_row = row.get(asset)
-        if isinstance(asset_row, dict) and isinstance(asset_row.get("share"), (int, float)):
-            if float(asset_row["share"]) >= SHARE_THRESHOLD:
-                return True
+        if share_cross(row, asset):
+            return True
     return False
 
 
@@ -181,8 +209,8 @@ def move_hit(row: dict[str, Any], prev: dict[str, Any] | None) -> bool:
     if prev is None:
         return False
     for asset in ("btc", "eth"):
-        cur = row.get(asset)
-        old = prev.get(asset)
+        cur = week_row(row, asset)
+        old = week_row(prev, asset)
         if not isinstance(cur, dict) or not isinstance(old, dict):
             continue
         before = float(old.get("total_contracts") or 0)
@@ -192,12 +220,70 @@ def move_hit(row: dict[str, Any], prev: dict[str, Any] | None) -> bool:
     return False
 
 
+PCR_LEVEL = 1.0
+PCR_BUFFER = 0.03
+ASSET_NAMES = {"btc": "BTC", "eth": "ETH"}
+
+
+def detect_total_pcr(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """全部到期合计 PCR 穿过 1。周到期 PCR 噪声大，这里不用它。"""
+    if len(rows) < 2:
+        return []
+    cur, prev = rows[-1], rows[-2]
+    out: list[dict[str, Any]] = []
+    for asset in ("btc", "eth"):
+        cur_row = week_row(cur, asset) or cur.get(asset)
+        prev_row = week_row(prev, asset) or prev.get(asset)
+        if not isinstance(cur_row, dict) or not isinstance(prev_row, dict):
+            continue
+        now = cur_row.get("total_pcr")
+        before = prev_row.get("total_pcr")
+        if not isinstance(now, (int, float)) or not isinstance(before, (int, float)):
+            continue
+        now_f, before_f = float(now), float(before)
+        if (before_f - PCR_LEVEL) * (now_f - PCR_LEVEL) >= 0:
+            continue
+        if abs(now_f - PCR_LEVEL) < PCR_BUFFER:
+            continue
+        out.append(
+            {
+                "asset": asset,
+                "now": now_f,
+                "before": before_f,
+                "dir": "up" if now_f > PCR_LEVEL else "down",
+                "call": cur_row.get("total_call"),
+                "put": cur_row.get("total_put"),
+                "day": str(cur.get("time")),
+            }
+        )
+    return out
+
+
+def pcr_text(event: dict[str, Any]) -> str:
+    name = ASSET_NAMES.get(str(event["asset"]), str(event["asset"]).upper())
+    now = float(event["now"])
+    before = float(event["before"])
+    call = event.get("call")
+    put = event.get("put")
+    verb = "上穿" if event["dir"] == "up" else "跌破"
+    legs = ""
+    if isinstance(call, (int, float)) and isinstance(put, (int, float)):
+        legs = f"全部到期看跌约 {contracts(float(put))}、看涨约 {contracts(float(call))}。"
+    return (
+        f"据吴说数据中心统计，截至 {cn_day(str(event['day']))}，"
+        f"Deribit 上 {name} 期权全部到期合计 Put/Call Ratio 约 {now:.2f}，{verb} 1。"
+        f"上一数据日约 {before:.2f}。{legs}"
+        f"口径为全部到期日未平仓张数合计，不是某一个到期日；不是成交额加权。"
+        f"\n{DASHBOARD_URL}"
+    )
+
+
 def shanghai_today() -> str:
     return datetime.now(TZ_CN).strftime("%Y-%m-%d")
 
 
 def page_already_sent() -> bool:
-    """网页日报按上海日期只发一次。同一天发过就不再发第二条日常。"""
+    """网页那条日常稿按上海日期只发一次。同一天发过就不再发第二条日常。"""
     if not PAGE_STATE.is_file():
         return False
     try:
@@ -233,14 +319,23 @@ def send_lark(webhook: str, secret: str | None, text: str) -> None:
 
 
 def load_state() -> dict[str, Any]:
+    empty = {"sentIds": [], "lastDay": None, "shareReported": [], "weeklySince": None}
     if not STATE_PATH.is_file():
-        return {"sentIds": []}
+        return empty
     try:
         doc = json.loads(STATE_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"sentIds": []}
-    ids = doc.get("sentIds") if isinstance(doc, dict) else []
-    return {"sentIds": [str(x) for x in ids] if isinstance(ids, list) else []}
+        return empty
+    if not isinstance(doc, dict):
+        return empty
+    ids = doc.get("sentIds")
+    shares = doc.get("shareReported")
+    return {
+        "sentIds": [str(x) for x in ids] if isinstance(ids, list) else [],
+        "lastDay": doc.get("lastDay") if isinstance(doc.get("lastDay"), str) else None,
+        "shareReported": [str(x) for x in shares] if isinstance(shares, list) else [],
+        "weeklySince": doc.get("weeklySince") if isinstance(doc.get("weeklySince"), str) else None,
+    }
 
 
 def save_state(state: dict[str, Any]) -> None:
@@ -256,6 +351,7 @@ def main() -> int:
     parser.add_argument("--push", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--json", default="")
+    parser.add_argument("--skip-daily", action="store_true", help="日常稿交给网页路由时用，只发阈值")
     args = parser.parse_args()
     try:
         path, doc = load_doc(args.json)
@@ -276,22 +372,78 @@ def main() -> int:
         print("[ERROR] 最新期权快照超过 1 天，不发", file=sys.stderr)
         return 1
 
+    missing = [name for name, key in WEEK_KEYS.items() if not isinstance(row.get(key), dict)]
+    if missing:
+        print(f"[ERROR] 快照没有周到期字段 {missing}，先跑 download.py", file=sys.stderr)
+        return 1
+
     body = core(row, prev)
+    state = load_state()
+    first_week = state.get("weeklySince") is None
+
     briefs: list[tuple[str, str, str]] = []
-    record = any(is_new_high(rows, day, asset, field) for asset in ("btc", "eth") for field in ("total_contracts", "share"))
-    if share_hit(row) or move_hit(row, prev) or record:
+    reported = list(state.get("shareReported") or [])
+    # 同一个周五到期的一周里，新高只报一次；否则这一周每天都会说「再创新高」
+    record_hits: list[str] = []
+    for asset in ("btc", "eth"):
+        for field in ("total_contracts", "share"):
+            hit, expiry = is_new_high(rows, day, asset, field)
+            if not hit or not expiry:
+                continue
+            key = f"high|{asset.upper()}|{expiry}"
+            if key in reported:
+                continue
+            reported.append(key)
+            record_hits.append(key)
+    record = bool(record_hits) and not first_week
+    if record_hits and first_week:
+        print(f"[options-expiry] 首次按周到期计算，新高只记基线 {record_hits}")
+
+    if move_hit(row, prev) or record:
         mark = "【历史阈值警报】"
-        text = "最近到期的占比或全部持仓变动，超过了日常波动。" + body
+        text = "周到期占比或全部持仓变动，超过了日常波动。" + body
         if record:
             mark = "【历史阈值警报】\n【特殊警报】"
-            text = "这是历史高点，不是日常新闻。" + text
+            text = "这是周到期口径下的历史高点，不是日常新闻。" + text
         briefs.append(("threshold", f"options-expiry-threshold-{shanghai_today()}", f"{mark}\n{text}"))
-    if not page_already_sent():
+    for asset in ("btc", "eth"):
+        event = share_cross(row, asset)
+        if not event:
+            continue
+        key = f"share|{event['asset'].upper()}|{event['expiry']}"
+        if key in reported:
+            continue
+        reported.append(key)
+        if first_week:
+            print(f"[options-expiry] 首次按周到期计算，只记基线 {key}")
+            continue
+        # 同一天若已按「占比创新高」发过同一条到期，不再重复一条占比过 15%
+        if f"high|{event['asset'].upper()}|{event['expiry']}" in record_hits:
+            print(f"[options-expiry] 已按新高发出，跳过占比条 {key}")
+            continue
+        name = ASSET_NAMES[event["asset"]]
+        share_text = (
+            f"据吴说数据中心统计，截至 {cn_day(event['day'])}，"
+            f"{cn_day(event['expiry'])}到期的 {name} 周到期期权未平仓 {contracts(float(event['contracts'] or 0))}，"
+            f"约占 Deribit {name} 期权全部持仓 {pct(event['share'])}，首次超过 15%。"
+            f"口径为最近一个周五到期的周到期合约。"
+            f"\n{DASHBOARD_URL}"
+        )
+        briefs.append(("share", f"options-week-share-{event['asset']}-{event['expiry']}", f"【历史阈值警报】\n{share_text}"))
+
+    if not state.get("lastDay"):
+        print("[options-expiry] 首次运行，PCR 交叉只记基线")
+    else:
+        for event in detect_total_pcr(rows):
+            msg_id = f"options-total-pcr-{event['asset']}-{event['dir']}-{day}"
+            briefs.append(("pcr", msg_id, f"【历史阈值警报】\n{pcr_text(event)}"))
+    if args.skip_daily:
+        print("[options-expiry] --skip-daily：日常稿交给网页路由")
+    elif not page_already_sent():
         briefs.append(("daily", f"options-expiry-daily-{shanghai_today()}", f"【实时日常报告】\n{body}"))
     else:
         print(f"[options-expiry] 网页日报已发过 {shanghai_today()}，跳过日常")
 
-    state = load_state()
     for kind, msg_id, text in briefs:
         print("---")
         print(f"id={msg_id} kind={kind} already={msg_id in state['sentIds']}")
@@ -325,7 +477,12 @@ def main() -> int:
         time.sleep(0.4)
     if sent_any:
         state["sentIds"] = state["sentIds"][-80:]
-        save_state(state)
+    state["lastDay"] = day
+    # 基线标记与已报的周到期，无论是否发出去都要落盘
+    if state.get("weeklySince") is None:
+        state["weeklySince"] = day
+    state["shareReported"] = reported[-40:]
+    save_state(state)
     return 0
 
 

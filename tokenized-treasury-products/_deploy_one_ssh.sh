@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY="${HOME}/.ssh/data-dashboard-prod"
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/tokenized-treasury-products
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/tokenized-treasury-products
+DD=/mnt/d/Code/data-download
 
 # one SSH session via ControlMaster
 CTL=/tmp/dd-ssh-%r@%h:%p

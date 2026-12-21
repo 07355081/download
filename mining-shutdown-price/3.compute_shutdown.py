@@ -45,6 +45,9 @@ DEFAULT_OUT_CSV = CSV_DIR / "shutdown-price-all.csv"
 MACHINE_HASHRATE_HS = 1e12
 DEFAULT_ELECTRICITY_USD_PER_KWH = 0.05
 DEFAULT_START_DATE = "2016-07-10"
+# blockchain.info n_blocks_mined is sometimes a partial count (seen as 3).
+# Using that as blocks/day inflates shutdown price by ~50x. Keep the mempool series unless the live count looks like a full day.
+SANE_BLOCKS_PER_DAY = (72.0, 216.0)
 
 # Real Bitcoin halving dates -> block subsidy (BTC)
 HALVING_REWARDS: tuple[tuple[str, float], ...] = (
@@ -202,8 +205,12 @@ def build_day_inputs(
     if latest_hashrate_day is not None and day == latest_hashrate_day:
         if "fee_in_reward_pct" in main_snapshot:
             fee = main_snapshot["fee_in_reward_pct"]
-        if "blocks_last_24h" in main_snapshot:
-            block_count = main_snapshot["blocks_last_24h"]
+        live_blocks = main_snapshot.get("blocks_last_24h")
+        if (
+            isinstance(live_blocks, (int, float))
+            and SANE_BLOCKS_PER_DAY[0] <= float(live_blocks) <= SANE_BLOCKS_PER_DAY[1]
+        ):
+            block_count = float(live_blocks)
 
     if fee is None or block_count is None or block_count <= 0:
         return None

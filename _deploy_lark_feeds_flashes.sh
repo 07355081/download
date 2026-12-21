@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-DD=/mnt/e/Code/data-download
+DD=/mnt/d/Code/data-download
 SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=40)
 SCP=(scp -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=40)
 
@@ -15,7 +15,7 @@ tar -czf "$TMP/flashes.tgz" \
   --exclude='*/output/*' --exclude='*/__pycache__/*' --exclude='*/.venv/*' \
   $(python3 - <<'PY'
 from pathlib import Path
-root = Path("/mnt/e/Code/data-download")
+root = Path("/mnt/d/Code/data-download")
 # files that mention lark-feeds or recently touched MAP
 for p in root.rglob("*.py"):
     if p.name.startswith("_"): continue

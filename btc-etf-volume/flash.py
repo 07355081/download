@@ -3,7 +3,7 @@
 
 只发最新一个已完成美股交易日，不回扫历史。
 - 日常：【实时日常报告】+ 可发稿新闻正文
-- 阈值：30 日均相对本序列峰值回撤首次跌破 -50%，或创出更差回撤 →【历史阈值警报】
+- 阈值：30 日均相对本序列峰值回撤首次跌破 -30%，或创出更差回撤 →【历史阈值警报】
 
 用法：
   python flash.py
@@ -42,7 +42,7 @@ PAGE = "https://data.wublock123.com/dashboard/etf/btc"
 ETF_PAGE = "https://data.wublock123.com/dashboard/etf/btc"
 LARK_DAILY = "【实时日常报告】"
 LARK_THRESHOLD = "【历史阈值警报】"
-DEFAULT_DROP_PCT = -50.0
+DEFAULT_DROP_PCT = -30.0
 
 
 def _ensure_lark_copy() -> None:

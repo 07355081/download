@@ -1,7 +1,8 @@
-"""Robinhood 股票代币 vs Coinbase Base 股票代币：只读 Dune 缓存，不执行查询。
+"""Robinhood 股票代币 vs Coinbase Base 股票代币。
 
-- Robinhood：公开查询 8071940 的「stock trading (spot)」（DEX + 场内）
-- Coinbase/Base：公开查询 8386348（Coinbase tokenized stocks，全 DEX）
+- Robinhood：公开查询 8071940 的「stock trading (spot)」（DEX + 场内），只读缓存
+- Coinbase/Base：公开查询 8386348 的历史，加上本账号查询 9273024
+  （同一口径，只从 2026-11-27 起）。公开查询停在 11-27，窄查询超过 20 小时就自己执行。
 这不是 Token Terminal。两边窗口和计价都不保证与外电一致。
 """
 from __future__ import annotations
@@ -17,7 +18,10 @@ ROOT = HERE.parent
 OUT = HERE / "output" / "json" / "stock_token_compare.json"
 RH_QUERY = 8071940
 BASE_QUERY = 8386348
+BASE_REFRESH_QUERY = 9273024
+BASE_REFRESH_FROM = "2026-11-27"
 WINDOW = 30
+REFRESH_MAX_AGE_HOURS = 20.0
 ENV_FILES = [
     Path("/root/dashboard/.env.live"),
     ROOT.parent / "data-dashboard" / ".env.live",
@@ -74,10 +78,33 @@ def sum_window(by_day: dict[str, float], end: str) -> float:
     return sum(vol for day, vol in by_day.items() if start <= day <= end)
 
 
+def ensure_base_refresh(key: str) -> None:
+    """窄查询超过 20 小时才执行。成本已实测约 0.25 credits，仍走额度账本。"""
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    from _dune import DuneApi, parse_dune_ts, wait_for_execution
+
+    api = DuneApi(key)
+    meta = api.latest_meta(BASE_REFRESH_QUERY)
+    ended_at = parse_dune_ts(meta.get("execution_ended_at") if isinstance(meta.get("execution_ended_at"), str) else None)
+    age_h = None if ended_at is None else (datetime.now(timezone.utc) - ended_at).total_seconds() / 3600
+    if age_h is not None and age_h <= REFRESH_MAX_AGE_HOURS:
+        print(f"base refresh q={BASE_REFRESH_QUERY} age={age_h:.1f}h, reuse cache")
+        return
+    print(f"base refresh q={BASE_REFRESH_QUERY} executing")
+    execution_id = api.execute(BASE_REFRESH_QUERY, None)
+    status = wait_for_execution(api, execution_id, 900, 5)
+    api.record_execution_cost(BASE_REFRESH_QUERY, execution_id, status)
+    print(f"base refresh done credits={status.get('execution_cost_credits')}")
+
+
 def main() -> int:
     key = api_key()
+    ensure_base_refresh(key)
     rh_rows, rh_ended = all_rows(RH_QUERY, key)
     base_rows, base_ended = all_rows(BASE_QUERY, key)
+    refresh_rows, refresh_ended = all_rows(BASE_REFRESH_QUERY, key)
     rh_days: dict[str, float] = {}
     for row in rh_rows:
         if row.get("series") != "stock trading (spot)":
@@ -88,6 +115,23 @@ def main() -> int:
     for row in base_rows:
         day = day_of(row.get("day"))
         base_days[day] = base_days.get(day, 0.0) + float(row.get("volume_usd") or 0)
+    refresh_days: dict[str, float] = {}
+    for row in refresh_rows:
+        day = day_of(row.get("day"))
+        if day < BASE_REFRESH_FROM:
+            continue
+        refresh_days[day] = refresh_days.get(day, 0.0) + float(row.get("volume_usd") or 0)
+    if refresh_days:
+        anchor = base_days.get(BASE_REFRESH_FROM)
+        fresh = refresh_days.get(BASE_REFRESH_FROM)
+        if isinstance(anchor, float) and isinstance(fresh, float) and anchor > 0:
+            if abs(anchor - fresh) / anchor > 0.05:
+                raise SystemExit(
+                    f"{BASE_REFRESH_FROM} Base 成交对不上: 旧 {anchor:.0f} 新 {fresh:.0f}"
+                )
+        for day, vol in refresh_days.items():
+            base_days[day] = vol
+        base_ended = refresh_ended or base_ended
     if not rh_days or not base_days:
         raise SystemExit("Dune 缓存缺股票代币成交")
     end = min(max(rh_days), max(base_days))
@@ -96,9 +140,8 @@ def main() -> int:
         "name": "stock_token_compare",
         "source": "dune_cache",
         "methodology": (
-            "只读 Dune 缓存，不新执行查询。"
-            "Robinhood 为查询 8071940 的 stock trading (spot)；"
-            "Coinbase 为查询 8386348 的 Base 股票代币全 DEX。"
+            "Robinhood 为查询 8071940 的 stock trading (spot)，只读缓存。"
+            "Coinbase 为查询 8386348 的历史，2026-11-27 起改用本账号查询 9273024，口径相同。"
             "不是 Token Terminal。"
         ),
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -113,7 +156,8 @@ def main() -> int:
         },
         "series": stock_series(rh_days, base_days, start, end),
         "coinbase_base": {
-            "query_id": BASE_QUERY,
+            "query_id": BASE_REFRESH_QUERY,
+            "history_query_id": BASE_QUERY,
             "execution_ended_at": base_ended,
             "volume_30d_usd": sum_window(base_days, end),
             "latest_day": max(base_days),

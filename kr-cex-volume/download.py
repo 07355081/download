@@ -24,7 +24,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT_PATH = HERE / "output" / "json" / "kr_cex_volume.json"
-ENV_PATH = ROOT / ".env"
+ENV_CANDIDATES = (
+    Path("/root/dashboard/.env.live"),
+    ROOT.parent / "data-dashboard" / ".env.live",
+    ROOT / ".env",
+)
 
 GECKO = "https://api.coingecko.com/api/v3"
 UA = "dashboard-data/kr-cex-volume"
@@ -131,7 +135,8 @@ def pct(curr: float, prev: float | None) -> float | None:
 
 
 def main() -> None:
-    load_env(ENV_PATH)
+    for path in ENV_CANDIDATES:
+        load_env(path)
     day = shanghai_day()
     volumes = {name: volume_btc(name) for name in EXCHANGES}
     price = btc_price_usd()

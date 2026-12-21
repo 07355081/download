@@ -21,7 +21,7 @@ DEFAULT_JSON_ROOT = Path(r"C:\code\data-dashboard\public\json")
 DEFAULT_OUTPUT = SCRIPT_DIR / "output" / "dashboard_json_freshness.csv"
 
 DATE_KEYS = frozenset({"date", "time", "month", "t", "ts", "timestamp", "timestamp_utc", "datetime", "day"})
-META_KEYS = frozenset({"generated_at", "fetched_at", "updated_at", "created_at"})
+META_KEYS = frozenset({"generated_at", "fetched_at", "updated_at", "updatedat", "created_at"})
 
 DAY_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})")
 MONTH_RE = re.compile(r"^(\d{4})[-/](\d{1,2})$")
@@ -183,9 +183,12 @@ def scan_payload(payload: Any) -> DateScan:
                         scan.add_day(row.get(key), f"[].{key}")
         return scan
 
-    for mk in META_KEYS:
-        if mk in payload:
-            scan.add_day(payload[mk], mk, meta=True)
+    for key, value in payload.items():
+        if str(key).lower() in META_KEYS:
+            scan.add_day(value, str(key), meta=True)
+    for key in ("day", "as_of", "session_date", "snapshot_date"):
+        if key in payload and not isinstance(payload[key], (dict, list)):
+            scan.add_day(payload[key], key)
 
     meta = payload.get("meta")
     if isinstance(meta, dict):
@@ -232,6 +235,23 @@ def scan_payload(payload: Any) -> DateScan:
         for item in series:
             if isinstance(item, dict) and "t" in item:
                 scan.add_day(item["t"], "series.t")
+
+    market = payload.get("market")
+    if isinstance(market, dict):
+        market_series = market.get("series")
+        if isinstance(market_series, list):
+            for item in market_series:
+                if isinstance(item, dict) and "date" in item:
+                    scan.add_day(item.get("date"), "market.series.date")
+
+    history = payload.get("history")
+    if isinstance(history, list):
+        for item in history:
+            if not isinstance(item, dict):
+                continue
+            for key in ("time", "date", "day"):
+                if key in item:
+                    scan.add_day(item[key], f"history.{key}")
 
     if not scan.has_series:
         rows = payload.get("rows")

@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/okx-por
-OUT=/mnt/e/Code/data-download/okx-por/_vps_debug.txt
+SRC=/mnt/d/Code/data-download/okx-por
+OUT=/mnt/d/Code/data-download/okx-por/_vps_debug.txt
 
 {
   echo "=== probe ==="

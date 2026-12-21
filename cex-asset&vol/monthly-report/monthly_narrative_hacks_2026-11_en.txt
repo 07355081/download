@@ -1,0 +1,11 @@
+November 2026 Web3 Hack Report: Losses About $107 Million, After a $6.50 Billion October Dominated by One $6.36 Billion Binance Entry
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/lark-feeds/web3-hacks
+
+In November 2026, DefiLlama recorded 50 Web3 security incidents with about $107 million in losses. October was 38 incidents and about $6.50 billion. Losses fell about 98.4% month over month, while the incident count rose from 38 to 50.
+
+October was decided by one entry: a record dated October 29 named Binance CEX, at $6.36 billion, about 98% of that month’s losses. DefiLlama’s description says attackers reached Binance operational infrastructure and moved assets across several chains, that about $3 billion was later frozen, and that Binance said it would cover the loss. Excluding that entry, the rest of October was about $140 million, close to November’s $107 million. October’s second-largest entry was the Ledger supply-chain incident on October 9, about $93 million.
+
+November’s largest entry was Mercado Bitcoin on November 2, about $40 million. Other large entries in the same source include Wagyu (XMR1) on November 20, about $13.51 million, and Chainflip on November 21, about $12.6 million.
+
+Note: Figures follow DefiLlama Hacks as published on the dashboard and often differ from community tallies such as GoPlus.

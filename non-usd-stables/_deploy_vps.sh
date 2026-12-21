@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY="${HOME}/.ssh/data-dashboard-prod"
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/non-usd-stables
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/non-usd-stables
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=25 "$HOST" \
   'mkdir -p /root/data-download/non-usd-stables/output/json /root/dashboard/public/json/non-usd-stables'

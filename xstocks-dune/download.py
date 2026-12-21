@@ -4,7 +4,7 @@
 
 查询（dune.com/xstocks/xstocks）：
 - 5996674 Total AUM
-- 5393690 DEX volume by asset（含累积成交、日合计、CRCLx）
+- 5393690 DEX volume by asset（2026-12 起为周序列：week / weekly_total_volume_usd；旧缓存仍认 day）
 - 5382068 Unique Holders
 
 不占执行额度；缓存过旧（>72h）仍落盘但标记 stale。
@@ -110,31 +110,37 @@ def main() -> int:
             holders = int(row.get("unique_holders") or 0)
             break
 
-    vol_rows, vol_ended = fetch_rows(Q_VOL, key, stop_after_days=4)
+    vol_rows, vol_ended = fetch_rows(Q_VOL, key)
     by_day: dict[str, float] = {}
     crcl_by_day: dict[str, float] = {}
     cumul_by_day: dict[str, float] = {}
+    saw_week = False
     for row in vol_rows:
-        day = str(row.get("day") or "")[:10]
-        if len(day) != 10:
+        period = str(row.get("week") or row.get("day") or "")[:10]
+        if len(period) != 10 or period[4] != "-" or period[7] != "-":
             continue
-        total = row.get("daily_total_volume_usd")
+        if row.get("week") and row.get("weekly_total_volume_usd") is not None:
+            saw_week = True
+        total = row.get("weekly_total_volume_usd")
+        if not isinstance(total, (int, float)):
+            total = row.get("daily_total_volume_usd")
         if isinstance(total, (int, float)):
-            by_day[day] = float(total)
+            prev_total = by_day.get(period)
+            by_day[period] = float(total) if prev_total is None else max(prev_total, float(total))
         cum = row.get("cumulative_volume_usd")
         if isinstance(cum, (int, float)):
-            # 同日各标的共享同一累积值，取最大防脏值
-            prev_c = cumul_by_day.get(day)
-            cumul_by_day[day] = float(cum) if prev_c is None else max(prev_c, float(cum))
+            prev_c = cumul_by_day.get(period)
+            cumul_by_day[period] = float(cum) if prev_c is None else max(prev_c, float(cum))
         if str(row.get("symbol") or "").upper() == "CRCLX":
             try:
-                crcl_by_day[day] = float(row.get("volume_usd") or 0)
+                crcl_by_day[period] = float(row.get("volume_usd") or 0)
             except (TypeError, ValueError):
                 pass
 
     days = sorted(by_day)
     if not days:
         raise SystemExit("xstocks volume 缓存无日期")
+    frequency = "weekly" if saw_week else "daily"
     latest = days[-1]
     prev = days[-2] if len(days) >= 2 else None
     daily = by_day[latest]
@@ -168,6 +174,7 @@ def main() -> int:
             "volume": vol_ended,
             "holders": hold_ended,
         },
+        "frequency": frequency,
         "day": latest,
         "prev_day": prev,
         "aum_usd": aum,
@@ -176,13 +183,17 @@ def main() -> int:
         "dex_daily_usd": daily,
         "dex_daily_dod_pct": dod,
         "crclx_daily_usd": crcl_by_day.get(latest),
-        "series_daily": [{"day": d, "usd": by_day[d]} for d in days[-60:]],
-        "note": "累积成交为面板 DEX volume 口径，不是 CEX+DEX+铸造合计；持有者为 All xStock。",
+        "series_daily": [{"day": d, "usd": by_day[d]} for d in days],
+        "note": (
+            "成交序列是 Dune 官方面板的周成交，点是周一。累积成交为面板 DEX volume 口径，不是 CEX+DEX+铸造合计；持有者为 All xStock。"
+            if frequency == "weekly"
+            else "累积成交为面板 DEX volume 口径，不是 CEX+DEX+铸造合计；持有者为 All xStock。"
+        ),
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
-        f"[xstocks-dune] day={latest} aum={aum} cumul={cumul} daily={daily} "
+        f"[xstocks-dune] frequency={frequency} day={latest} aum={aum} cumul={cumul} period={daily} "
         f"crclx={doc['crclx_daily_usd']} holders={holders} stale={stale} age={max_age}"
     )
     return 0

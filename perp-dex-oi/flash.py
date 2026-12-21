@@ -48,8 +48,8 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_SPECIAL = "【特殊警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/perp-dex-oi"
 
-DEFAULT_HL_SHARE_PP = 3.0  # HL 份额日变 |百分点|
-DEFAULT_TOTAL_WOW_PCT = 20.0  # 总 OI 周环比 |%|
+DEFAULT_HL_SHARE_PP = 1.5  # HL 份额日变 |百分点|
+DEFAULT_TOTAL_WOW_PCT = 10.0  # 总 OI 周环比 |%|
 MIN_PRIOR_DAYS = 30  # 创历史高点至少要有这么多更早的日子，避免序列开头误报
 
 FOCUS_ORDER = ("hyperliquid_perps", "aster_perps", "variational")

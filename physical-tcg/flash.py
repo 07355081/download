@@ -290,6 +290,7 @@ def load_cards_token() -> dict[str, Any] | None:
         "volume_24h_usd": volume if isinstance(volume, (int, float)) else None,
         "price_series": pair_points(chart.get("prices"), 6),
         "mcap_series": pair_points(chart.get("market_caps"), 2),
+        "volume_series": pair_points(chart.get("total_volumes"), 2),
     }
 
 
@@ -496,6 +497,8 @@ def main() -> int:
         }
         payload["token_price_series"] = token["price_series"]
         payload["token_mcap_series"] = token["mcap_series"]
+        if token.get("volume_series"):
+            payload["token_volume_series"] = token["volume_series"]
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8")

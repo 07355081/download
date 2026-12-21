@@ -83,7 +83,7 @@ def shanghai_day() -> str:
     return datetime.now(TZ_CN).date().isoformat()
 
 
-def http_json(url: str, headers: dict[str, str] | None = None, attempts: int = 4) -> Any:
+def http_json(url: str, headers: dict[str, str] | None = None, attempts: int = 6) -> Any:
     req_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
@@ -93,6 +93,11 @@ def http_json(url: str, headers: dict[str, str] | None = None, attempts: int = 4
             req = urllib.request.Request(url, headers=req_headers)
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if attempt >= attempts:
+                break
+            time.sleep(30 if exc.code == 429 else min(2 ** attempt, 12))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
             last = exc
             if attempt < attempts:
@@ -459,12 +464,112 @@ def write_series() -> int:
     return len(points)
 
 
+def missing_history_days(today: str) -> list[str]:
+    """已有日文件之间、以及最后一天到今天的空档。不重写已有日期。"""
+    have = {path.stem for path in HISTORY_DIR.glob("????-??-??.json")}
+    if not have:
+        return [today]
+    start = datetime.strptime(min(have), "%Y-%m-%d").date()
+    end = datetime.strptime(today, "%Y-%m-%d").date()
+    missing: list[str] = []
+    cursor = start
+    while cursor <= end:
+        key = cursor.isoformat()
+        if key not in have:
+            missing.append(key)
+        cursor += timedelta(days=1)
+    return missing
+
+
+def snapshot_payload(
+    day: str,
+    universe: list[dict[str, Any]],
+    ath_day: str,
+    ath_close_hint: float,
+    ath_source: str,
+    stats: dict[str, Any],
+    target_n: int,
+) -> dict[str, Any]:
+    return {
+        "code": "0",
+        "msg": "success",
+        "name": "alt_top50_btc_ath",
+        "description": "当前市值前约50山寨自BTC ATH起相对BTC表现（近似）",
+        "source": "CoinGecko markets + Binance BTC ATH day + DefiLlama historical prices",
+        "methodology": {
+            "universe": (
+                f"CoinGecko market_cap_desc top100 minus bitcoin/stables, take first {target_n}; "
+                "snapshot at fetch time (NOT frozen on ATH day)"
+            ),
+            "window": "BTC ATH UTC day (Binance BTCUSDT daily close max) → Shanghai calendar day price",
+            "relative_multiple": "rel = (P_alt_end/P_alt_start) / (P_btc_end/P_btc_start); beat if rel>1",
+            "note": (
+                "Approximates Glassnode 'alts vs BTC since ATH' narrative; "
+                "membership differs from ATH-day frozen top50."
+            ),
+        },
+        "updated_at": now_utc_iso(),
+        "day": day,
+        "ath_day": ath_day,
+        "ath_source": ath_source,
+        "ath_binance_close_hint": round2(ath_close_hint),
+        "end_day": day,
+        "window_days": (
+            datetime.strptime(day, "%Y-%m-%d") - datetime.strptime(ath_day, "%Y-%m-%d")
+        ).days,
+        "target_n": target_n,
+        "constituents": universe,
+        **stats,
+        "thresholds": {
+            "beat_share_line": float(os.environ.get("ALT50_BEAT_SHARE_LINE") or 0.5),
+            "median_rel_line": float(os.environ.get("ALT50_REL_MEDIAN_LINE") or 1.0),
+        },
+    }
+
+
+def fill_missing(dry_run: bool, since: str) -> int:
+    """补已有序列里缺的日期。名单用现在的前 50，价格用缺的那天。"""
+    load_env(ENV_PATH)
+    target_n = env_int("ALT50_TARGET_N", TARGET_N)
+    today = shanghai_day()
+    missing = [day for day in missing_history_days(today) if not since or day >= since]
+    print(f"[alt-top50-since-btc-ath] missing {len(missing)} day(s): {', '.join(missing) or 'none'}")
+    if not missing:
+        if not dry_run:
+            print(f"series={write_series()}")
+        return 0
+    if dry_run:
+        return 0
+
+    universe = build_universe(target_n)
+    ath_day, ath_close_hint, ath_source = resolve_btc_ath_day()
+    print(f"  ath_day={ath_day} source={ath_source} universe={len(universe)}")
+    ids = ["bitcoin", *[str(coin["id"]) for coin in universe]]
+    cache = load_cache()
+    written = 0
+    for day in missing:
+        ensure_prices(cache, [ath_day, day], ids)
+        stats = window_stats(cache, universe, ath_day, day)
+        payload = snapshot_payload(day, universe, ath_day, ath_close_hint, ath_source, stats, target_n)
+        write_json(HISTORY_DIR / f"{day}.json", payload)
+        if day == today:
+            write_json(LATEST_PATH, payload)
+        written += 1
+        print(f"    filled {day} beat={stats['n_beat_btc']}/{stats['n_priced']} share={stats['beat_share']}")
+    print(f"series={write_series()} filled={written}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--fill-missing", action="store_true", help="补历史日文件空档，不覆盖已有日期")
+    parser.add_argument("--since", default="", help="只补这一天及之后的空档，YYYY-MM-DD")
     args = parser.parse_args()
+    if args.fill_missing:
+        return fill_missing(args.dry_run, args.since.strip())
 
     load_env(ENV_PATH)
     target_n = env_int("ALT50_TARGET_N", TARGET_N)

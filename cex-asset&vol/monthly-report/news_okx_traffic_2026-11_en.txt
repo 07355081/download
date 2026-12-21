@@ -1,0 +1,11 @@
+OKX Website Visits Plunge 71.1% MoM in November; Global Rank Slips Past 1,100 as Direct and U.S. Traffic Each Fall About 65%
+
+Statistics compiled by the WuBlockchain Data Center based on Similarweb: https://data.wublock123.com/dashboard/website_traffic
+
+In November 2026, OKX (okx.com) website visits totaled about 10.32 million, down approximately 71.1% from 35.69 million in October—an absolute drop of about 25.37 million visits and the steepest decline among the 12 exchanges in the sample. Monthly unique visitors were about 4.55 million, down about 66.4% from 13.53 million in October. By visits, OKX slipped from first place in October to fifth, with a share of about 8.4%, versus about 23.9% in October.
+
+Over the same period, website traffic across the 12 major exchanges totaled about 123 million visits, down about 17.49% month over month. Excluding OKX, the other 11 venues combined fell from about 114 million visits to about 113 million, or roughly −0.6% MoM. November’s top three were Binance 33.33 million visits (27.1% share), Coinbase 20.58 million visits (16.7% share), and Bybit 16.14 million visits (13.1% share). Binance was down about 3.6% MoM and returned to first place.
+
+Similarweb shows OKX’s global rank moving from about No. 1,028 in October to about No. 3,683 in November; its U.S. country rank from about No. 848 to about No. 2,232; and its Crypto Trading and Wallets industry rank from No. 1 to No. 6. On devices, desktop fell from 95.6% to 84.3% of traffic, while mobile web rose from 4.4% to 15.7%. Engagement mixed: pages per visit rose from 5.75 to 6.35, visit duration fell from 6:47 to 5:58, and bounce rate rose from 24.84% to 27.73%.
+
+Direct remained the largest channel, about 73.2% in November versus about 60.8% in October, while Similarweb flags a roughly 65% MoM drop in direct traffic. Display’s share fell from about 25.1% to about 11.8%; organic search was about 2.4%, referrals about 5.6%, and organic social about 6.1%. The top visitor origin remained the United States at about 32.8% share, with U.S. traffic down about 65% MoM, followed by Vietnam about 9.7%, Singapore about 7.4%, Japan about 6.5%, and Russia about 5.4%. Versus October, Singapore traffic was down about 81.8%, Vietnam about 48.0%, and Japan about 35.2%, while Russia rose about 22.6%.

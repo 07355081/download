@@ -53,8 +53,8 @@ def _default_lake_root() -> str:
     env = os.environ.get("TRADFI_LAKE_ROOT")
     if env:
         return env
-    # WSL/Linux 下本机 E 盘挂载在 /mnt/e；原生 Windows Python 下直接用 E:/
-    return "/mnt/e/data-lake" if platform.system() != "Windows" else "E:/data-lake"
+    # WSL/Linux 下本机 D 盘挂载在 /mnt/d；原生 Windows Python 下直接用 D:/
+    return "/mnt/d/data-lake" if platform.system() != "Windows" else "D:/data-lake"
 
 
 LAKE_ROOT = _default_lake_root()

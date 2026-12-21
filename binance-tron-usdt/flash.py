@@ -1,6 +1,6 @@
 """Binance 在 Tron 上的 USDT → Lark 新闻体。
 
-只看最新日。单日下降达到 15%，或两日下降达到 25%，才发。
+只看最新日。单日下降达到 8%，或两日下降达到 15%，才发。
 不发每日例行，不回扫，不用警报抬头。
 口径是 DefiLlama 标注地址合计，不是 CryptoQuant。
 """
@@ -28,8 +28,8 @@ JSON_CANDIDATES = [
 STATE_PATH = HERE / "output" / "binance_tron_usdt_lark.json"
 PAGE = "https://data.wublock123.com/dashboard/binance-tron-usdt"
 CHART = "https://data.wublock123.com/dashboard/binance-incident"
-DROP_1D = -15.0
-DROP_2D = -25.0
+DROP_1D = -8.0
+DROP_2D = -15.0
 FRESH_DAYS = 3
 ENV_FILES = [
     Path("/root/dashboard/.env.live"),

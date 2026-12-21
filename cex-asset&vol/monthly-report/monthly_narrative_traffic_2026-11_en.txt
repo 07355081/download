@@ -1,0 +1,11 @@
+November 2026 Exchange Website Traffic Report: MoM down 17.49%, Binance returns to first place after OKX drops 71.1%
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/website_traffic
+
+In November 2026, website traffic across major exchanges totaled about 123 million visits, down approximately 17.49% from 149 million visits in October 2026. The sample covers 12 exchanges, of which 3 rose and 9 fell month over month.
+
+By visits, the top three were Binance 33.33 million visits (27.1% share), Coinbase 20.58 million visits (16.7% share), and Bybit 16.14 million visits (13.1% share). On concentration, the No. 1 venue held about 27.1%, while the top three combined for about 56.9%.
+
+The three strongest MoM performers were Bitfinex 0.90 million visits (+47.5%), Bybit 16.14 million visits (+43.0%), and Bitget 10.22 million visits (+0.9%); the three largest declines were OKX 10.32 million visits (−71.1%), HTX 2.55 million visits (−32.7%), and Deribit 0.55 million visits (−19.1%).
+
+On geography, Binance’s top visitor origin was Korea; Coinbase’s was the USA; Bybit’s was the USA.

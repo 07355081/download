@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-DD=/mnt/e/Code/data-download
+DD=/mnt/d/Code/data-download
 
 scp -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" \
   "$DD/stablecoin/usdg_sol_usde_flash.py" \

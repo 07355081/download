@@ -51,7 +51,7 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_SPECIAL = "【特殊警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/l2-token-mcap"
 
-DEFAULT_DOD_PCT = 5.0
+DEFAULT_DOD_PCT = 3.0
 MIN_HISTORY_FOR_EXTREME = 14
 HISTORY_SCAN_DAYS = 90
 DEFAULT_HISTORY_LIMIT = 4

@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/okx-por
+SRC=/mnt/d/Code/data-download/okx-por
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new "$HOST" \
   'mkdir -p /root/data-download/okx-por/output/json'

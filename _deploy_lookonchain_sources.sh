@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-DD=/mnt/e/Code/data-download
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes "$HOST" \
   'mkdir -p /root/data-download/protocol-revenue-daily/output/json /root/data-download/perp-volume/output/json'

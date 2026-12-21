@@ -6,7 +6,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from lake import connect  # noqa: E402
 
-ROOT = "/mnt/e/data-lake" if Path("/mnt/e/data-lake").is_dir() else "E:/data-lake"
+ROOT = "/mnt/d/data-lake" if Path("/mnt/d/data-lake").is_dir() else "D:/data-lake"
 con = connect(ROOT)
 rows = con.execute(
     """

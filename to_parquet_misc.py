@@ -1,6 +1,7 @@
 """JSON 产物 → Parquet 分块派生器(下载中转管道 · VPS 侧,非 coinglass/tradfi 的杂项模块)。
 
-覆盖模块(默认):btc-index、crypto-treasuries、mining-shutdown-price、options、stablecoin。
+不传 --modules 时,扫描仓库下每个含 output/json 的目录。
+coinglass-history 与 tradfi 有自己的 to_parquet,这里排除,避免整库再转一遍。
 契约与 coinglass-history/to_parquet.py、tradfi/to_parquet.py 一致(本机 pull_outbox.sh 零改动):
 - 递归读取 <module>/output/json/**/*.json,每个可表格化的文件转一个 parquet。
 - 输出布局:<outbox>/<module>/<相对 output/json 的子路径>.parquet
@@ -48,12 +49,22 @@ import _watermark as WM  # noqa: E402
 ROOT_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTBOX = Path("/root/outbox")
 STAMP_PATH = ROOT_DIR / ".parquet_stamp_misc.json"
-DEFAULT_MODULES = (
-    "btc-index",
-    "crypto-treasuries",
-    "mining-shutdown-price",
-    "options",
-    "stablecoin",
+# 这两套有专用 to_parquet,且 CoinGlass 全量会撑满根分区。发现模块时排除。
+EXCLUDE_MODULES = frozenset({"coinglass-history", "tradfi", "data-lake"})
+
+# 一个 JSON 里常见的表格字段。data 已由 _extract_rows 处理。
+ROW_KEYS = (
+    "rows",
+    "series",
+    "history",
+    "days",
+    "weeks",
+    "months",
+    "filings",
+    "snapshots",
+    "points",
+    "returns",
+    "ranking",
 )
 
 # 部分模块 output/json 里有"带日期归档 + 稳定 latest"两份(如 options 的 dvol_*_YYYYMMDD_* 与
@@ -95,6 +106,35 @@ def _jsonify_nested(row: dict) -> dict:
     return out
 
 
+def discover_modules(root: Path) -> list[str]:
+    """含 output/json 的一级目录。排除已有专用 parquet 管道的大模块。"""
+    found: list[str] = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or child.name.startswith(".") or child.name in EXCLUDE_MODULES:
+            continue
+        if (child / "output" / "json").is_dir():
+            found.append(child.name)
+    return found
+
+
+def _positional_rows(data: list) -> list[dict] | None:
+    first = data[0]
+    if not isinstance(first, (list, tuple)):
+        return None
+    ncol = len(first)
+    cols = (
+        ["date", "open", "high", "low", "close"]
+        if ncol == 5
+        else [f"c{i}" for i in range(ncol)]
+    )
+    rows = [
+        {cols[i]: (row[i] if i < len(row) else None) for i in range(len(cols))}
+        for row in data
+        if isinstance(row, (list, tuple))
+    ]
+    return rows or None
+
+
 def _extract_rows(doc: dict) -> list[dict] | None:
     """按 doc 结构识别行:A)data 列表 / B)time_list+data_list 并行 / C)宽表 pivot / D)data.rows。"""
     data = doc.get("data")
@@ -107,19 +147,7 @@ def _extract_rows(doc: dict) -> list[dict] | None:
         if isinstance(first, dict):
             return data
         # A') 位置数组行(options DVOL:[date,open,high,low,close];其余按 c0..cn 兜底)
-        if isinstance(first, (list, tuple)):
-            ncol = len(first)
-            cols = (
-                ["date", "open", "high", "low", "close"]
-                if ncol == 5
-                else [f"c{i}" for i in range(ncol)]
-            )
-            return [
-                {cols[i]: (r[i] if i < len(r) else None) for i in range(len(cols))}
-                for r in data
-                if isinstance(r, (list, tuple))
-            ] or None
-        return None
+        return _positional_rows(data)
 
     if isinstance(data, dict):
         # C) coinglass 同款宽表 {time_list, price_list, data_map}
@@ -158,47 +186,114 @@ def _extract_rows(doc: dict) -> list[dict] | None:
     return None
 
 
-def convert_file(src: Path, module: str, rel: Path, outbox: Path, ingested_at: int) -> tuple[bool, int]:
-    """转一个 json → parquet(原子)。rel 为相对 output/json 的路径。返回 (是否写出, 行数)。"""
-    try:
-        doc = json.loads(src.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False, 0
-    if not isinstance(doc, dict):
-        return False, 0
-    rows = _extract_rows(doc)
-    if not rows:
-        return False, 0
-    rows = [_jsonify_nested(r) for r in rows if isinstance(r, dict)]
-    if not rows:
-        return False, 0
+def _row_sets(doc: dict) -> list[tuple[str, list[dict]]]:
+    """一个 JSON 里能落成表的全部列表。已识别的 data 表优先,不再拆它的内层。"""
+    primary = _extract_rows(doc)
+    if primary:
+        return [("", primary)]
+    found: list[tuple[str, list]] = []
 
+    def take(path: str, value: object) -> None:
+        if not isinstance(value, list) or not value:
+            return
+        if isinstance(value[0], dict):
+            found.append((path, value))
+            return
+        positional = _positional_rows(value)
+        if positional:
+            found.append((path, positional))
+
+    def walk(obj: dict, prefix: str, depth: int) -> None:
+        if depth > 2:
+            return
+        for key, value in obj.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(value, list):
+                take(path, value)
+            elif (
+                isinstance(value, dict)
+                and len(value) >= 2
+                and all(isinstance(item, dict) for item in value.values())
+            ):
+                # 日期或代码做键的表，例如 {"2026-07-23": {...}}。
+                mapped = []
+                for item_key, item in value.items():
+                    row = {"key": item_key}
+                    row.update(item)
+                    mapped.append(row)
+                found.append((path, mapped))
+            elif isinstance(value, dict):
+                walk(value, path, depth + 1)
+
+    for key in ROW_KEYS:
+        if key in doc:
+            take(key, doc.get(key))
+    walk(doc, "", 0)
+    # 同一列表可能既被点名又被 walk 收到。按对象身份去掉重复。
+    seen: set[int] = set()
+    unique: list[tuple[str, list]] = []
+    for path, rows in found:
+        marker = id(rows)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        unique.append((path, rows))
+    if unique:
+        return unique
+    # 没有序列时，把当页快照收成一行，避免只含 live/最新价的文件被丢掉。
+    flat: dict = {}
+    for key, value in doc.items():
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            flat[key] = value
+        elif isinstance(value, dict) and value and all(
+            not isinstance(item, (dict, list)) for item in value.values()
+        ):
+            for inner_key, inner in value.items():
+                flat[f"{key}_{inner_key}"] = inner
+        elif isinstance(value, (dict, list)):
+            flat[key] = value
+    return [("__snapshot", [flat])] if flat else []
+
+
+def _write_table(
+    rows: list[dict],
+    module: str,
+    rel: Path,
+    suffix: str,
+    doc: dict,
+    outbox: Path,
+    ingested_at: int,
+) -> tuple[bool, int]:
+    rows = [_jsonify_nested(row) for row in rows if isinstance(row, dict)]
+    if not rows:
+        return False, 0
     try:
         table = pa.Table.from_pylist(rows)
     except (pa.lib.ArrowInvalid, pa.lib.ArrowTypeError):
-        rows = [{k: (v if v is None else str(v)) for k, v in r.items()} for r in rows]
+        rows = [{k: (v if v is None else str(v)) for k, v in row.items()} for row in rows]
         table = pa.Table.from_pylist(rows)
     n = table.num_rows
-
     source = rel.with_suffix("").as_posix()
+    if suffix:
+        source = f"{source}__{suffix}"
     meta = {"module": module, "source": source}
-    for k, v in doc.items():
-        if k in ("data", "snapshots", "code", "msg"):
+    for key, value in doc.items():
+        if key in ("data", "snapshots", "code", "msg"):
             continue
-        if isinstance(v, (str, int, float)) or v is None:
-            meta[k] = v
+        if isinstance(value, (str, int, float)) or value is None:
+            meta[key] = value
     existing_cols = set(table.schema.names)
-    for k, v in meta.items():
-        if k in existing_cols:  # 行级列优先,不覆盖
+    for key, value in meta.items():
+        if key in existing_cols:
             continue
-        table = table.append_column(k, pa.array([str(v) if v is not None else None] * n, type=pa.string()))
+        table = table.append_column(key, pa.array([str(value) if value is not None else None] * n, type=pa.string()))
     if "ingested_at" not in existing_cols:
         table = table.append_column("ingested_at", pa.array([ingested_at] * n, type=pa.int64()))
 
     dest_dir = outbox / module / rel.parent
     dest_dir.mkdir(parents=True, exist_ok=True)
-    final = dest_dir / (src.stem + ".parquet")
-
+    stem = rel.stem if not suffix else f"{rel.stem}__{_safe_seg(suffix)}"
+    final = dest_dir / f"{stem}.parquet"
     staging = outbox / ".staging"
     staging.mkdir(parents=True, exist_ok=True)
     tmp = staging / f"{uuid.uuid4().hex}.parquet"
@@ -207,9 +302,29 @@ def convert_file(src: Path, module: str, rel: Path, outbox: Path, ingested_at: i
     return True, n
 
 
+def convert_file(src: Path, module: str, rel: Path, outbox: Path, ingested_at: int) -> tuple[bool, int]:
+    """转一个 json → 一张或多张 parquet(原子)。返回 (是否写出, 行数)。"""
+    try:
+        doc = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False, 0
+    if not isinstance(doc, dict):
+        return False, 0
+    sets = _row_sets(doc)
+    if not sets:
+        return False, 0
+    wrote = rows_sum = 0
+    for suffix, rows in sets:
+        ok, nrows = _write_table(rows, module, rel, suffix, doc, outbox, ingested_at)
+        if ok:
+            wrote += 1
+            rows_sum += nrows
+    return wrote > 0, rows_sum
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--modules", nargs="*", default=None, help=f"默认:{', '.join(DEFAULT_MODULES)}")
+    ap.add_argument("--modules", nargs="*", default=None, help="不传则扫描全部含 output/json 的模块")
     ap.add_argument("--outbox", default=str(DEFAULT_OUTBOX))
     ap.add_argument("--root", default=str(ROOT_DIR))
     ap.add_argument("--full", action="store_true", help="忽略进度，重写全部 JSON。日常不要加")
@@ -218,7 +333,9 @@ def main() -> None:
 
     outbox = Path(args.outbox)
     root = Path(args.root)
-    modules = args.modules or list(DEFAULT_MODULES)
+    modules = args.modules or discover_modules(root)
+    if not args.modules:
+        print(f"发现 {len(modules)} 个含 output/json 的模块(已排除 coinglass-history、tradfi)")
     ingested_at = int(time.time() * 1000)
     stamp_path = root / ".parquet_stamp_misc.json" if root != ROOT_DIR else STAMP_PATH
     stamp = load_stamp(stamp_path)

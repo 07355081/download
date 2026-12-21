@@ -2,10 +2,10 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-OUT=/mnt/e/Code/data-download/_probe_rwa_vps_out.txt
+OUT=/mnt/d/Code/data-download/_probe_rwa_vps_out.txt
 
 scp -i "$KEY" -o IdentitiesOnly=yes \
-  /mnt/e/Code/data-download/_probe_rwa_vps_remote.py \
+  /mnt/d/Code/data-download/_probe_rwa_vps_remote.py \
   "$HOST:/tmp/_probe_rwa_vps_remote.py"
 
 ssh -i "$KEY" -o IdentitiesOnly=yes "$HOST" \

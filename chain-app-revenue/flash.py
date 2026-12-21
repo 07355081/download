@@ -4,7 +4,7 @@
 口径：DefiLlama dailyRevenue 按链加总，不是公链 gas。
 
 - 日常：每个上海自然日一条【实时日常报告】
-- 阈值：第一名换链，或前五里某链日环比绝对值 ≥ 25%
+- 阈值：第一名换链，或前五里某链日环比绝对值 ≥ 12%
 - 特殊：第一名收入创已存快照新高时，阈值条再加【特殊警报】
 - --history-scan：回扫未推阈值，标明历史回扫
 
@@ -52,7 +52,7 @@ LARK_MARK_DAILY = "【实时日常报告】"
 LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_SPECIAL = "【特殊警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/chain-app-revenue"
-DEFAULT_DOD_PCT = 25.0
+DEFAULT_DOD_PCT = 12.0
 HISTORY_SCAN_DAYS = 30
 DEFAULT_HISTORY_LIMIT = 4
 

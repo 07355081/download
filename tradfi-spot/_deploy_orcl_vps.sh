@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-TS=/mnt/e/Code/data-download/tradfi-spot
+TS=/mnt/d/Code/data-download/tradfi-spot
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=15 "$HOST" \
   'mkdir -p /root/data-download/tradfi-spot'

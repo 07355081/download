@@ -62,6 +62,7 @@ COINGLASS_ENDPOINT_OUT: dict[str, str] = {
     "bitcoin-long-term-holder-supply": "bitcoin-long-term-holder-supply.json",
     "bitcoin-rhodl-ratio": "bitcoin-rhodl-ratio.json",
     "bitcoin-net-unrealized-profit-loss": "bitcoin-net-unrealized-profit-loss.json",
+    "bitcoin-reserve-risk": "bitcoin-reserve-risk.json",
     "bitcoin-macro-oscillator": "bitcoin-macro-oscillator.json",
     "bitcoin-profitable-days": "bitcoin-profitable-days.json",
 }

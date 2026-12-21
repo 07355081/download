@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY="${KEY:-$HOME/.ssh/data-dashboard-prod}"
 HOST=root@47.74.6.207
-MOD=/mnt/e/Code/data-download/solana-quarter
+MOD=/mnt/d/Code/data-download/solana-quarter
 
 scp -i "$KEY" -o IdentitiesOnly=yes \
   "$MOD/download.py" "$MOD/flash.py" \

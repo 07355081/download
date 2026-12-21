@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/btc-hashrate-puell
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/btc-hashrate-puell
+DD=/mnt/d/Code/data-download
 
 ssh -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" "$HOST" \
   'mkdir -p /root/data-download/btc-hashrate-puell/output/json /root/dashboard/public/json/btc-hashrate-puell'

@@ -19,6 +19,12 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+import sys
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from _rwa_page import table_rows  # noqa: E402
+
 OUT = HERE / "output" / "json" / "eth_tokenized_treasuries.json"
 PAGE = "https://app.rwa.xyz/treasuries"
 TS_URL = "https://app.rwa.xyz/api/trpc/tokenTimeseries.queryTimeseries"
@@ -63,42 +69,30 @@ def cell_num(value: Any) -> float | None:
 
 
 def parse_networks(html: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
-    if not match:
-        raise RuntimeError("页面没有 __NEXT_DATA__")
-    props = json.loads(match.group(1))["props"]["pageProps"]
-    tabs = (props.get("leagueTableTabs") or {}).get("all") or []
     eth: dict[str, Any] | None = None
     networks: list[dict[str, Any]] = []
-    for tab in tabs:
-        if not isinstance(tab, dict) or tab.get("key") != "networks":
+    for row in table_rows(html, "networks"):
+        name = str((row.get("group") or {}).get("name") or "").strip()
+        usd = cell_num(row.get("value"))
+        if not name or usd is None:
             continue
-        if tab.get("loginRequired"):
-            continue
-        for row in ((tab.get("data") or {}).get("rows") or []):
-            if not isinstance(row, dict):
-                continue
-            name = str((row.get("group") or {}).get("name") or "").strip()
-            usd = cell_num(row.get("value"))
-            if not name or usd is None:
-                continue
-            item: dict[str, Any] = {"name": name, "usd": usd, "market_cap": usd}
-            ago = cell_num(row.get("value_7d_ago"))
-            if ago is not None:
-                item["usd_7d_ago"] = ago
-            chg = row.get("value_7d_change")
-            if isinstance(chg, (int, float)):
-                item["chg_7d_pct"] = float(chg) * 100.0
-            share = row.get("market_share_pct")
-            if isinstance(share, (int, float)):
-                item["share_pct"] = float(share) * 100.0
-            networks.append(item)
-            if name == "Ethereum":
-                eth = {
-                    "usd": usd,
-                    "usd_7d_ago": ago,
-                    "chg_7d_pct": item.get("chg_7d_pct"),
-                }
+        item: dict[str, Any] = {"name": name, "usd": usd, "market_cap": usd}
+        ago = cell_num(row.get("value_7d_ago"))
+        if ago is not None:
+            item["usd_7d_ago"] = ago
+        chg = row.get("value_7d_change")
+        if isinstance(chg, (int, float)):
+            item["chg_7d_pct"] = float(chg) * 100.0
+        share = row.get("market_share_pct")
+        if isinstance(share, (int, float)):
+            item["share_pct"] = float(share) * 100.0
+        networks.append(item)
+        if name == "Ethereum":
+            eth = {
+                "usd": usd,
+                "usd_7d_ago": ago,
+                "chg_7d_pct": item.get("chg_7d_pct"),
+            }
     if eth is None:
         raise RuntimeError("找不到 Ethereum 网络市值")
     networks.sort(key=lambda row: -float(row["usd"]))

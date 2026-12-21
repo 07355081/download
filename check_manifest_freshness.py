@@ -38,6 +38,8 @@ THRESHOLDS: dict[str, int] = {
     # 已改为从 etf-history 现货 ticker 重建，跟美股交易日走。
     "etf-premium-discount-history": TRADING_DAY_LAG,
     "etf-net-assets-history": TRADING_DAY_LAG,
+    "btc-etf-volume": TRADING_DAY_LAG,
+    "btc-gold": TRADING_DAY_LAG,
     "strategy-mstr": TRADING_DAY_LAG,
     "tradfi-funding": TRADING_DAY_LAG,
     "tradfi-oi": TRADING_DAY_LAG,
@@ -45,8 +47,33 @@ THRESHOLDS: dict[str, int] = {
     # crypto-treasuries 走每周日 09:00 的全量刷新（run_treasuries_weekly.sh），
     # 正常节奏下最大滞后 7 天，10 天可容纳周更又能在连续两周失败时告警。
     "crypto-treasuries": 10,
-    # 本机人工推送：RootData 的人机检测绑定出口 IP，机房 IP 过不了。
-    "financing-news": 14,
+    # 本机人工月报。RootData 人机检测绑定出口 IP，机房过不了。
+    # 最新闭合月是上月；月中用 14 天会把「这个月还没结束」报成停更。
+    "financing-news": 40,
+    # 目录里是月度文件。日更最新值在 json 根上的 chain_app_revenue_latest.json。
+    "chain-app-revenue": 40,
+    # Aave 官方 GraphQL 的 protocolHistory 是每周一个点（周一），不是日频。
+    # 正常滞后 6～8 天，10 天能放过一个周期，连续两周没写进来才报警。
+    "aave-v4-spokes": 10,
+    # 周日收盘到周日收盘，每周一个点。周日收周后要等下一轮日更才写入，
+    # 正常滞后 7～8 天；9 天可容纳一周，两周没更新才报警。
+    "btc-weekly-move": 9,
+    # 公开周持仓 / 自然周占比。周日收周，超过 9 天说明下一周没写进来。
+    "bitmine-eth": 9,
+    "listed-cex-spot-share": 9,
+    # 储备金证明按月公布。币安多在月初前后更新，40 天够用。
+    # OKX 这一期的验证日是 11 月 1 日，下一次往往要到下月月初，
+    # 40 天会在新证明还没公布时就报警。55 天只放过一整期。
+    "binance-por": 40,
+    "okx-por": 55,
+    # 自然月序列，最新闭合月是 11 月；文件不会每天改日期。
+    "crypto-card-programs": 40,
+    "protocol-revenue-monthly": 40,
+    # 季度序列，不按日更阈值。
+    "solana-quarter": 100,
+    "quarter-returns": 100,
+    # 官方 IR 一季一份。Q3 财报已经在文件里，不能按日更来催。
+    "spacex-ir": 100,
     # 本机生成 + 人工纠错后定期上传，季度级节奏。
     "tag": 120,
 }
@@ -57,6 +84,15 @@ EXEMPT: dict[str, str] = {
     "website-traffic": "SimilarWeb 月度，本机手动上传",
     "etf-list": "清单文件，无日期字段",
     "option-max-pain-history": "gen_dashboard_meta 未能解析其日期字段",
+    # 查询 9240982 已 404。页面已不在顶栏。额度恢复也拉不回来。
+    "cb-stock-dex": "Dune 查询已删除或改为私有",
+}
+
+# 事件流：最后一笔可能很久以前，文件里的 updated_at 才是「今天有没有去看」。
+WATCH_FILES: dict[str, str] = {
+    "ef-wallets": "ef-wallets/transfers.json",
+    "multicoin-hype": "multicoin-hype/transfers.json",
+    "wallet-watch": "wallet-watch/latest.json",
 }
 
 
@@ -121,6 +157,26 @@ def send_lark_text(webhook: str, secret: str | None, text: str) -> None:
         raise RuntimeError(f"Lark rejected: code={code} msg={msg}")
 
 
+def watch_day(manifest_path: Path, name: str) -> date | None:
+    rel = WATCH_FILES.get(name)
+    if not rel:
+        return None
+    path = manifest_path.parent / rel
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for key in ("updated_at", "fetched_at", "generated_at"):
+        found = parse_day(payload.get(key))
+        if found is not None:
+            return found
+    return None
+
+
 def parse_day(value: object) -> date | None:
     if not isinstance(value, str) or not value:
         return None
@@ -164,7 +220,7 @@ def main() -> None:
             exempted.append(name)
             continue
         limit = THRESHOLDS.get(name, DEFAULT_MAX_LAG_DAYS)
-        last_day = parse_day(datasets[name].get("last_day"))
+        last_day = watch_day(args.manifest, name) or parse_day(datasets[name].get("last_day"))
         if last_day is None:
             missing.append(name)
             continue

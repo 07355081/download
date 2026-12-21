@@ -1,0 +1,9 @@
+November 2026 Spot ETF Flow Report: Four Markets Net Outflow $7.77 Billion, Bitcoin Net Outflow $6.20 Billion
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/etf
+
+In November 2026, net flows across bitcoin, ether, Solana, and XRP spot ETFs totaled a net outflow of about $7.77 billion, compared with a net outflow of about $2.24 billion in October. Bitcoin spot ETFs saw a net outflow of about $6.20 billion, versus about $520 million in October, accounting for about 80% of the four-market November outflow.
+
+Among the others, ether ETFs had a net outflow of about $1.49 billion, versus about $1.61 billion in October; Solana ETFs had a net outflow of about $60 million, versus about $140 million in October; and XRP ETFs swung from a net inflow of about $19 million in October to a net outflow of about $22 million in November.
+
+November covers 20 trading sessions for bitcoin, ether, and Solana, and 21 for XRP. December is still open and is excluded.

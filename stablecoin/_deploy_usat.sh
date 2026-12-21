@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-DD=/mnt/e/Code/data-download
+DD=/mnt/d/Code/data-download
 
 scp -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" \
   "$DD/stablecoin/download_defillama.py" \
@@ -16,10 +16,10 @@ scp -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" \
 if ssh -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" "$HOST" \
   'test -f /root/dashboard/src/components/dashboard/StablecoinMarketCapPanel.tsx'; then
   scp -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" \
-    /mnt/e/Code/data-dashboard/src/components/dashboard/StablecoinMarketCapPanel.tsx \
+    /mnt/d/Code/data-dashboard/src/components/dashboard/StablecoinMarketCapPanel.tsx \
     "$HOST:/root/dashboard/src/components/dashboard/StablecoinMarketCapPanel.tsx" || true
   scp -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" \
-    /mnt/e/Code/data-dashboard/src/lib/reports/report-rules.ts \
+    /mnt/d/Code/data-dashboard/src/lib/reports/report-rules.ts \
     "$HOST:/root/dashboard/src/lib/reports/report-rules.ts" || true
 fi
 

@@ -128,7 +128,12 @@ def sample_dataset(dest: Path, dirs: dict[str, list[str]], dataset: str, limit: 
     picks: list[Path] = [candidates[0]]
     if limit > 1 and len(candidates) > 1:
         picks.append(candidates[-1])
-    picks = picks[:limit]
+    # 小目录里最新的那份可能夹在中间（按文件名首尾会抽到停更的旧查询）。
+    if 2 < len(candidates) <= 40:
+        newest = max(candidates, key=lambda path: path.stat().st_mtime)
+        if newest not in picks:
+            picks.append(newest)
+    picks = picks[: max(limit, 3)]
 
     shapes: list[str] = []
     sample_names: list[str] = []

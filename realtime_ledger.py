@@ -1,10 +1,16 @@
 """实时流水账：只写刚拉到的盘中数字，过时的序列整段不写。
 
-历史级数据（ETF 大额、月成交、3σ、GMGN 日环比、Papertrade 大幅变动）仍走各自的阈值推送，不进这篇。
+价格和爆仓人人看得到。例行稿不再每档都发，只有大波动或大爆仓才推：
+  比特币 |24h| ≥ 5%，或以太坊 |24h| ≥ 8%，或 SOL |24h| ≥ 12%，
+  或全网 24 小时爆仓 ≥ 15 亿美元。
+0.94%、1.86% 这种日常涨跌，以及四五亿美元的爆仓，不发。
+Meme 成交不写进这篇，走 gmgn/flash.py 自己的过线稿。
+
+历史级数据（ETF 大额、月成交、3σ、GMGN 日环比、Papertrade 大幅变动）仍走各自的阈值推送。
 
 用法：
-  python realtime_ledger.py            # 只打印
-  python realtime_ledger.py --push     # 发 Lark；同一上海日同一小时只发一次
+  python realtime_ledger.py            # 只打印，并标明过不过线
+  python realtime_ledger.py --push     # 过线才发；同一上海日同一小时只发一次
   python realtime_ledger.py --push --force
 """
 from __future__ import annotations
@@ -29,6 +35,11 @@ API = os.environ.get("LEDGER_API_BASE") or "https://data.wublock123.com"
 DASHBOARD_URL = os.environ.get("LEDGER_DASHBOARD_URL") or f"{API.rstrip('/')}/dashboard"
 MAX_AGE = timedelta(minutes=90)
 TZ_CN = timezone(timedelta(hours=8))
+# 例行报价的过线线。低于这些的盘面不推。
+QUOTE_BTC_PCT = 5.0
+QUOTE_ETH_PCT = 8.0
+QUOTE_SOL_PCT = 12.0
+QUOTE_LIQ_USD = 1.5e9
 ENV_FILES = [
     HERE / ".env",
     Path("/root/dashboard/.env.live"),
@@ -174,38 +185,8 @@ def papertrade_clause() -> str | None:
     return f"HyperEVM 合成永续 Papertrade 的 TVL 约 {fmt_usd(tvl)}"
 
 
-def gmgn_clause() -> str | None:
-    path = JSON_ROOT / "gmgn" / "meme_markets_24h.json"
-    if not path.is_file():
-        return None
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    raw = str(doc.get("fetched_at_cn") or "")
-    try:
-        stamp = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TZ_CN)
-    except ValueError:
-        return None
-    if age_of(stamp) > MAX_AGE:
-        return None
-    total = float(doc.get("total_volume") or 0)
-    if total <= 0:
-        return None
-    chains = [c for c in (doc.get("chains") or []) if isinstance(c, dict)]
-    labels = [str(c.get("label") or c.get("chain") or "?") for c in chains]
-    # 流水账顺序与 flash 正文一致
-    prefer = ["Robinhood", "Solana", "BNB", "Arc", "以太坊"]
-    ordered_labels: list[str] = []
-    for lab in prefer:
-        if lab in labels:
-            ordered_labels.append(lab)
-    for lab in labels:
-        if lab not in ordered_labels:
-            ordered_labels.append(lab)
-    names = "、".join(ordered_labels) if ordered_labels else "Solana、Robinhood、BNB、Arc"
-    return f"{names} 等主要 Meme 市场 24 小时核心成交约 {fmt_usd(total)}"
-
-
-def global_liq_clause() -> str | None:
-    """Optional CoinGlass global 24h liquidation (All). Fail soft."""
+def global_liq_clause() -> tuple[str | None, float]:
+    """Optional CoinGlass global 24h liquidation (All). Fail soft. Returns (sentence, total usd)."""
     conf = env()
     api_key = (conf.get("COINGLASS_API_KEY") or "").strip()
     if not api_key:
@@ -216,7 +197,7 @@ def global_liq_clause() -> str | None:
                     api_key = line.split("=", 1)[1].strip().strip('"').strip("'")
                     break
     if not api_key:
-        return None
+        return None, 0.0
     url = "https://open-api-v4.coinglass.com/api/futures/liquidation/exchange-list?range=24h"
     try:
         req = urllib.request.Request(
@@ -226,9 +207,9 @@ def global_liq_clause() -> str | None:
         with urllib.request.urlopen(req, timeout=20) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-        return None
+        return None, 0.0
     if str(payload.get("code")) not in ("0", "0.0") and payload.get("code") != 0:
-        return None
+        return None, 0.0
     for row in payload.get("data") or []:
         if str(row.get("exchange") or "").lower() != "all":
             continue
@@ -236,15 +217,34 @@ def global_liq_clause() -> str | None:
         long_usd = float(row.get("longLiquidation_usd") or 0)
         short_usd = float(row.get("shortLiquidation_usd") or 0)
         if total <= 0:
-            return None
+            return None, 0.0
         side = "主爆多单" if long_usd >= short_usd else "主爆空单"
         main = long_usd if long_usd >= short_usd else short_usd
         side_label = "多单" if long_usd >= short_usd else "空单"
-        return f"全球爆仓约 {fmt_usd(total)}，{side}，{side_label}约 {fmt_usd(main)}"
-    return None
+        sentence = f"全球爆仓约 {fmt_usd(total)}，{side}，{side_label}约 {fmt_usd(main)}"
+        return sentence, total
+    return None, 0.0
 
 
-def build_text() -> str:
+def quote_reasons(
+    btc_chg: float,
+    eth_chg: float,
+    sol_chg: float | None,
+    liq_usd: float,
+) -> list[str]:
+    reasons: list[str] = []
+    if abs(btc_chg) >= QUOTE_BTC_PCT:
+        reasons.append(f"比特币 24 小时 {btc_chg:+.2f}%")
+    if abs(eth_chg) >= QUOTE_ETH_PCT:
+        reasons.append(f"以太坊 24 小时 {eth_chg:+.2f}%")
+    if sol_chg is not None and abs(sol_chg) >= QUOTE_SOL_PCT:
+        reasons.append(f"SOL 24 小时 {sol_chg:+.2f}%")
+    if liq_usd >= QUOTE_LIQ_USD:
+        reasons.append(f"全网爆仓 {fmt_usd(liq_usd)}")
+    return reasons
+
+
+def build_text() -> tuple[str, list[str]]:
     futures = rows_of("futures")
     liqs = rows_of("liquidations")
     btc = find_row(futures, "BTC")
@@ -268,12 +268,15 @@ def build_text() -> str:
         f"比特币报 {fmt_price(btc_px)}，24 小时{fmt_chg(btc_chg)}，合约持仓约 {fmt_usd(btc_oi)}；"
         f"以太坊报 {fmt_price(eth_px)}，24 小时{fmt_chg(eth_chg)}，合约持仓约 {fmt_usd(eth_oi)}"
     ]
+    sol_chg: float | None = None
     if sol:
         sol_c = cell_texts(sol)
         if len(sol_c) >= 2:
             sol_px, sol_chg = parse_usd(sol_c[0]), parse_pct(sol_c[1])
             if sol_px is not None and sol_chg is not None:
                 parts.append(f"；SOL 报 {fmt_price(sol_px)}，24 小时{fmt_chg(sol_chg)}")
+            else:
+                sol_chg = None
     parts.append("。")
 
     liq_bits = []
@@ -285,7 +288,7 @@ def build_text() -> str:
         amount = parse_usd(texts[0]) if texts else None
         if amount:
             liq_bits.append(f"{label}约 {fmt_usd(amount)}")
-    global_liq = global_liq_clause()
+    global_liq, liq_usd = global_liq_clause()
     if global_liq:
         parts.append(f"近 24 小时{global_liq}")
         if liq_bits:
@@ -295,15 +298,15 @@ def build_text() -> str:
     elif len(liq_bits) >= 2:
         parts.append("近 24 小时爆仓额，" + "，".join(liq_bits) + "。")
 
-    extras = [c for c in (papertrade_clause(), gmgn_clause()) if c]
-    if extras:
-        parts.append("另据近 90 分钟内更新的快照，" + "；".join(extras) + "。")
+    paper = papertrade_clause()
+    if paper:
+        parts.append(f"另据近 90 分钟内更新的快照，{paper}。")
     parts.append(f"\n{DASHBOARD_URL}")
     text = "".join(parts)
     mark = "【实时日常报告】"
     if not text.startswith(mark):
         text = f"{mark}\n{text}"
-    return text
+    return text, quote_reasons(btc_chg, eth_chg, sol_chg, liq_usd)
 
 
 def already_pushed(day: str, slot: str) -> bool:
@@ -338,7 +341,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        text = build_text()
+        text, reasons = build_text()
     except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"[skip] 实时数据不可用，不发例行连推：{exc}", file=sys.stderr)
         return 1
@@ -347,6 +350,16 @@ def main() -> int:
     now = datetime.now(TZ_CN)
     day = now.strftime("%Y-%m-%d")
     slot = now.strftime("%H")
+    if not reasons and not args.force:
+        print(
+            "[skip] 报价未过线：比特币 |24h|≥"
+            f"{QUOTE_BTC_PCT:g}%，以太坊≥{QUOTE_ETH_PCT:g}%，SOL≥{QUOTE_SOL_PCT:g}%，"
+            f"或全网爆仓≥{fmt_usd(QUOTE_LIQ_USD)}。",
+            file=sys.stderr,
+        )
+        return 0
+    if reasons:
+        print(f"[hit] {'；'.join(reasons)}", file=sys.stderr)
     if not args.push:
         print(f"\n[dry-run] day={day} slot={slot}", file=sys.stderr)
         return 0

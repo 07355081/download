@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/collector-crypt
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/collector-crypt
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=20 "$HOST" \
   'mkdir -p /root/data-download/collector-crypt/output/json /root/dashboard/public/json/collector-crypt'

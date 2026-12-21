@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/wallet-watch
+SRC=/mnt/d/Code/data-download/wallet-watch
 
 scp -i "$KEY" -o IdentitiesOnly=yes \
   "$SRC/publish_latest.py" "$SRC/run_hourly.sh" \

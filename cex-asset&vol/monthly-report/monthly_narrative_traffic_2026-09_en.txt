@@ -1,0 +1,11 @@
+September 2026 Exchange Website Traffic Report: total about 150.73 million visits, MoM increased 11.41%
+
+Statistics compiled by the WuBlockchain team: https://data.wublock123.com/dashboard/website_traffic
+
+In September 2026, website traffic across major exchanges totaled about 150.73 million visits, increased approximately 11.41% from 135.30 million visits in August 2026. The sample covers 12 exchanges, of which 9 rose and 3 fell month over month.
+
+By visits, the top three were Binance 34.66 million visits (23.0% share), OKX 33.23 million visits (22.0% share), Coinbase 22.65 million visits (15.0% share). Concentration: the largest venue held about 23.0%, while the top three combined for about 60.1%.
+
+The three strongest MoM performers were HTX 4.89 million visits (+247.5%), Deribit 0.91 million visits (+56.6%), OKX 33.23 million visits (+29.7%); the three largest declines were Crypto.com 2.62 million visits (-3.1%), Bitget 9.68 million visits (-0.8%), Bitfinex 0.55 million visits (-0.4%).
+
+On geography, Binance's top visitor origin was Korea; OKX's top visitor origin was USA; Coinbase's top visitor origin was USA.

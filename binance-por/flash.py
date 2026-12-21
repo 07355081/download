@@ -2,7 +2,7 @@
 
 - 日常：新 audit_id / 新 snapshot_date 发布后推一条【实时日常报告】（月更，非每日流水）
 - 阈值：相对上期用户持仓变动或储备率过线 →【历史阈值警报】
-  默认：BTC |Δ用户| ≥ 5000；ETH |Δ用户| ≥ 100000；或 BTC/ETH/BNB/USDT 任一储备率 < 100%
+  默认：BTC |Δ用户| ≥ 2500；ETH |Δ用户| ≥ 50000；或 BTC/ETH/BNB/USDT 任一储备率 < 100%
   可用环境变量覆盖。
 
 用法：
@@ -47,8 +47,8 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 FOCUS = ("BTC", "ETH", "BNB", "USDT")
 HTTP_TIMEOUT = 45
 
-DEFAULT_BTC_USER_DELTA = 5_000.0
-DEFAULT_ETH_USER_DELTA = 100_000.0
+DEFAULT_BTC_USER_DELTA = 2_500.0
+DEFAULT_ETH_USER_DELTA = 50_000.0
 DEFAULT_MIN_RATIO = 1.0  # 100%
 
 

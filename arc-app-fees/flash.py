@@ -50,8 +50,8 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_SPECIAL = "【特殊警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/arc-app-fees"
 
-DEFAULT_ARC_DOD_PCT = 25.0
-DEFAULT_VS_LAUNCH_DROP_PCT = 80.0  # 相对首日跌幅绝对值达到此值（跌）触发
+DEFAULT_ARC_DOD_PCT = 12.0
+DEFAULT_VS_LAUNCH_DROP_PCT = 50.0  # 相对首日跌幅绝对值达到此值（跌）触发
 HISTORY_SCAN_DAYS = 45
 DEFAULT_HISTORY_LIMIT = 4
 

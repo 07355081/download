@@ -13,6 +13,12 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+import sys
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from _rwa_page import asset_payload, fetch_html  # noqa: E402
+
 OUT_PATH = HERE / "output" / "json" / "eth_mmf.json"
 UA = "WuBlock-Dashboard/eth-mmf (https://data.wublock123.com)"
 ASSETS = (
@@ -49,11 +55,19 @@ def num(blob: Any, key: str = "val") -> float | None:
     return None
 
 
+def network_name(tok: dict[str, Any]) -> str:
+    net = tok.get("network")
+    if isinstance(net, dict):
+        return str(net.get("name") or "")
+    if isinstance(net, str):
+        return net
+    if tok.get("network_name"):
+        return str(tok["network_name"])
+    return ""
+
+
 def parse_asset(html: str, meta: dict[str, str]) -> dict[str, Any]:
-    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
-    if not match:
-        raise RuntimeError(f"{meta['slug']} 没有 NEXT_DATA")
-    asset = json.loads(match.group(1))["props"]["pageProps"].get("asset") or {}
+    asset = asset_payload(html)
     nav = 1.0
     eth = 0.0
     eth_30d = None
@@ -61,7 +75,7 @@ def parse_asset(html: str, meta: dict[str, str]) -> dict[str, Any]:
     for tok in asset.get("tokens") or []:
         if not isinstance(tok, dict):
             continue
-        net = str((tok.get("network") or {}).get("name") or tok.get("network_name") or "")
+        net = network_name(tok)
         supply = num(tok.get("raw_supply"))
         if supply is None:
             continue
@@ -100,7 +114,7 @@ def main() -> None:
     funds: list[dict[str, Any]] = []
     for meta in ASSETS:
         print(f"[eth-mmf] fetch {meta['slug']}…")
-        funds.append(parse_asset(fetch(f"https://app.rwa.xyz/assets/{meta['slug']}"), meta))
+        funds.append(parse_asset(fetch_html(f"https://app.rwa.xyz/assets/{meta['slug']}"), meta))
         time.sleep(0.35)
     by_ticker = {row["ticker"]: row for row in funds}
     benji = by_ticker["BENJI"]["eth_usd"]

@@ -1,6 +1,8 @@
 """美股盘中：日常简报 + 超阈值【历史阈值警报】→ 飞书。
 
-阈值默认：任一只 |涨跌幅| ≥ 5%（可用 US_SESSION_THRESHOLD_PCT 覆盖）。
+日常写纳斯达克100、标普500，以及观察池里涨跌或合约热度靠前的 6 到 10 只。
+涨跌是美股正股。上市前的 Anthropic 只在近 7 日合约成交排进前 10 时加一句热度，不写涨跌。
+阈值默认：观察池里任一只 |涨跌幅| ≥ 5%（可用 US_SESSION_THRESHOLD_PCT 覆盖）。
 日常与阈值分两条；阈值用【历史阈值警报】抬头，日常用【实时日常报告】。
 同一 id 只发一次；发送失败不记已发。
 
@@ -52,8 +54,6 @@ SEND_END_MIN = 16 * 60
 LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_DAILY = "【实时日常报告】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/tradfi"
-# 与 session_moves.SESSION_BASKET 长度对齐（含 ORCL）
-BASKET_N = 15
 HTTP_TIMEOUT = 45
 
 
@@ -196,12 +196,11 @@ def floor_tenth(change_pct: float) -> str:
     return f"{(int(rounded * 10 + 1e-8) / 10):.1f}"
 
 
-def parse_rows(doc: dict[str, Any]) -> list[dict[str, Any]] | None:
-    rows = doc.get("rows")
-    if not isinstance(rows, list) or len(rows) != BASKET_N:
+def parse_move_list(raw: Any, *, groups: set[str]) -> list[dict[str, Any]] | None:
+    if not isinstance(raw, list) or not raw:
         return None
     out: list[dict[str, Any]] = []
-    for row in rows:
+    for row in raw:
         if not isinstance(row, dict):
             return None
         ticker = str(row.get("ticker") or "").upper()
@@ -209,7 +208,7 @@ def parse_rows(doc: dict[str, Any]) -> list[dict[str, Any]] | None:
         group = row.get("group")
         pct = row.get("change_pct")
         asof = row.get("asof_ms")
-        if not ticker or not name or group not in ("ai", "crypto"):
+        if not ticker or not name or group not in groups:
             return None
         if not isinstance(pct, (int, float)) or not isinstance(asof, (int, float)):
             return None
@@ -225,25 +224,83 @@ def parse_rows(doc: dict[str, Any]) -> list[dict[str, Any]] | None:
     return out
 
 
+def parse_rows(doc: dict[str, Any]) -> list[dict[str, Any]] | None:
+    return parse_move_list(doc.get("rows"), groups={"ai", "crypto"})
+
+
+def parse_watch(doc: dict[str, Any], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    watch = parse_move_list(doc.get("watch"), groups={"ai", "crypto"})
+    return watch or rows
+
+
+def parse_indices(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    return parse_move_list(doc.get("indices"), groups={"index"}) or []
+
+
+def parse_heat(doc: dict[str, Any]) -> dict[str, Any] | None:
+    heat = doc.get("contract_heat")
+    if not isinstance(heat, dict):
+        return None
+    rank = heat.get("rank")
+    if not isinstance(rank, int):
+        return None
+    venues = heat.get("venues")
+    return {
+        "rank": rank,
+        "venues": [name for name in venues if isinstance(name, str)] if isinstance(venues, list) else [],
+    }
+
+
 def quote_in_window(asof_ms: int, session_date: str) -> bool:
     local = datetime.fromtimestamp(asof_ms / 1000, tz=NY)
     mins = local.hour * 60 + local.minute
     return local.date().isoformat() == session_date and in_send_window(mins)
 
 
-def format_daily(rows: list[dict[str, Any]], session_date: str) -> str:
+def index_phrase(row: dict[str, Any]) -> str:
+    pct = float(row["change_pct"])
+    verb = "跌" if pct < 0 else "涨"
+    return f"{row['name_zh']}{verb} {abs(pct):.2f}%"
+
+
+def heat_sentence(heat: dict[str, Any] | None) -> str:
+    if not isinstance(heat, dict):
+        return ""
+    rank = heat.get("rank")
+    if not isinstance(rank, int):
+        return ""
+    venues = [name for name in heat.get("venues") or [] if isinstance(name, str) and name]
+    where = "、".join(venues) if venues else "Binance、Hyperliquid、OKX"
+    return (
+        f"上市前合约方面，Anthropic 近 7 日在 {where} 的股票合约成交排第 {rank}，不计入美股涨跌。"
+    )
+
+
+def format_daily(
+    rows: list[dict[str, Any]],
+    session_date: str,
+    indices: list[dict[str, Any]] | None = None,
+    heat: dict[str, Any] | None = None,
+) -> str:
     ai = [r for r in rows if r["group"] == "ai"]
     crypto = [r for r in rows if r["group"] == "crypto"]
-    ai_word = majority([r["change_pct"] for r in ai])
-    crypto_word = majority([r["change_pct"] for r in crypto])
-    ai_phrase = "AI 相关股涨跌互现" if ai_word == "涨跌互现" else f"AI 相关股多数{ai_word}"
-    crypto_phrase = (
-        "加密相关股票涨跌互现" if crypto_word == "涨跌互现" else f"加密相关股票多数{crypto_word}"
-    )
-    body = (
-        f"据吴说数据中心统计，美股盘中，{ai_phrase}，{'，'.join(move_text(r) for r in ai)}；"
-        f"{crypto_phrase}，{'，'.join(move_text(r) for r in crypto)}。"
-    )
+    parts: list[str] = []
+    if indices:
+        parts.append(f"据吴说数据中心统计，美股盘中，{'，'.join(index_phrase(r) for r in indices)}。")
+    else:
+        parts.append("据吴说数据中心统计，美股盘中。")
+    if ai:
+        word = majority([r["change_pct"] for r in ai])
+        phrase = "科技股涨跌互现" if word == "涨跌互现" else f"科技股多数{word}"
+        parts.append(f"{phrase}，{'，'.join(move_text(r) for r in ai)}。")
+    if crypto:
+        word = majority([r["change_pct"] for r in crypto])
+        phrase = "加密相关股票涨跌互现" if word == "涨跌互现" else f"加密相关股票多数{word}"
+        parts.append(f"{phrase}，{'，'.join(move_text(r) for r in crypto)}。")
+    heat_line = heat_sentence(heat)
+    if heat_line:
+        parts.append(heat_line)
+    body = "".join(parts)
     if not crypto:
         return body
     leader = max(crypto, key=lambda r: r["change_pct"])
@@ -270,7 +327,7 @@ def format_threshold(
         f"{verb}超 {threshold_pct:g}%"
     )
     body = (
-        f"据吴说数据中心统计，美股盘中，固定观察名单中有 {len(hits)} 只相对前收盘涨跌幅绝对值"
+        f"据吴说数据中心统计，美股盘中，观察池中有 {len(hits)} 只相对前收盘涨跌幅绝对值"
         f"达到或超过 {threshold_pct:g}%：{'，'.join(move_text(r) for r in hits)}。"
         "本条为阈值异动提醒，不是盘中例行简报。"
     )
@@ -295,8 +352,11 @@ def build_briefs(
     rows = parse_rows(doc)
     if not rows:
         return []
+    watch = parse_watch(doc, rows)
+    indices = parse_indices(doc)
+    heat = parse_heat(doc)
     hits = sorted(
-        [r for r in rows if abs(r["change_pct"]) >= threshold_pct],
+        [r for r in watch if abs(r["change_pct"]) >= threshold_pct],
         key=lambda r: abs(r["change_pct"]),
         reverse=True,
     )
@@ -304,7 +364,7 @@ def build_briefs(
     is_today = session == today
     if hits:
         if is_today and in_send_window(minutes) and all(
-            quote_in_window(r["asof_ms"], session) for r in rows
+            quote_in_window(r["asof_ms"], session) for r in watch
         ):
             out.append(
                 {
@@ -331,13 +391,14 @@ def build_briefs(
         is_today
         and in_send_window(minutes)
         and all(quote_in_window(r["asof_ms"], session) for r in rows)
+        and (not indices or all(quote_in_window(r["asof_ms"], session) for r in indices))
     ):
         out.append(
             {
                 "id": f"us-session-{session}",
                 "kind": "daily",
                 "historical": False,
-                "text": format_daily(rows, session),
+                "text": format_daily(rows, session, indices, heat),
             }
         )
     return out

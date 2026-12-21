@@ -4,7 +4,7 @@ KEY="${KEY:-$HOME/.ssh/data-dashboard-prod}"
 HOST=root@47.74.6.207
 SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=25)
 SCP=(scp -i "$KEY" -o IdentitiesOnly=yes)
-MOD=/mnt/e/Code/data-download/hl-hip3-markets
+MOD=/mnt/d/Code/data-download/hl-hip3-markets
 "${SCP[@]}" "$MOD/download.py" "$HOST:/root/data-download/hl-hip3-markets/download.py"
 "${SSH[@]}" "$HOST" "sed -i 's/\r$//' /root/data-download/hl-hip3-markets/download.py"
 "${SSH[@]}" "$HOST" 'python3 - <<"PY"

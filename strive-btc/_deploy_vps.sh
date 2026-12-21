@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY="${KEY:-$HOME/.ssh/data-dashboard-prod}"
 HOST=root@47.74.6.207
-MOD=/mnt/e/Code/data-download/strive-btc
-DD=/mnt/e/Code/data-download
+MOD=/mnt/d/Code/data-download/strive-btc
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=15 "$HOST" \
   'mkdir -p /root/data-download/strive-btc/output/json'

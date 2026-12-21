@@ -22,7 +22,11 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT_PATH = HERE / "output" / "json" / "strive_btc.json"
-ENV_PATH = ROOT / ".env"
+ENV_CANDIDATES = (
+    Path("/root/dashboard/.env.live"),
+    ROOT.parent / "data-dashboard" / ".env.live",
+    ROOT / ".env",
+)
 
 GECKO = "https://api.coingecko.com/api/v3/companies/public_treasury/bitcoin"
 UA = "dashboard-data/strive-btc"
@@ -141,7 +145,8 @@ def merge_day(rows: list[dict[str, Any]], day: str, entities: dict[str, dict[str
 
 
 def main() -> None:
-    load_env(ENV_PATH)
+    for path in ENV_CANDIDATES:
+        load_env(path)
     print("[strive-btc] fetch companies/public_treasury/bitcoin …")
     doc = http_get_json(GECKO)
     companies = doc.get("companies") if isinstance(doc, dict) else None

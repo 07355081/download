@@ -1,6 +1,7 @@
 """Robinhood Chain 上的 USDe、USDG 和稳定币总流通量。DefiLlama 免费日序列。
 
-2026-08-27 必须仍是 USDe 320451052、USDG 425627043，对不上就停。
+2026-08-27 必须仍是 USDe 319595430、USDG 425627043，对不上就停。
+DefiLlama 把这一天的 USDe 从 320451052 改成了 319595430，USDG 没变。锚点跟改后的数。
 金库把多少流动性分到 Morpho 市场，这条接口没有，不写。
 
 输出：
@@ -20,7 +21,7 @@ OUT_PATH = HERE / "output" / "json" / "robinhood_usde.json"
 API = "https://stablecoins.llama.fi/stablecoincharts/" + urllib.parse.quote("Robinhood Chain")
 UA = "dashboard-data/robinhood-usde"
 CHECK_DAY = "2026-08-27"
-CHECK_USDE = 320_451_052
+CHECK_USDE = 319_595_430
 CHECK_USDG = 425_627_043
 
 

@@ -173,23 +173,40 @@ def build_rows(indexes: dict[str, dict[str, Decimal]]) -> list[dict[str, Any]]:
     for month in months:
         prev = shift_month(month, 1)
         year_ago = shift_month(month, 12)
-        if prev not in indexes["nsa"] or year_ago not in indexes["nsa"]:
-            continue
-        if year_ago not in indexes["core_nsa"] or prev not in indexes["core_sa"]:
+        nsa_yoy = (
+            rate(indexes["nsa"][month], indexes["nsa"][year_ago])
+            if year_ago in indexes["nsa"]
+            else None
+        )
+        nsa_mom = rate(indexes["nsa"][month], indexes["nsa"][prev]) if prev in indexes["nsa"] else None
+        core_nsa_yoy = (
+            rate(indexes["core_nsa"][month], indexes["core_nsa"][year_ago])
+            if year_ago in indexes["core_nsa"]
+            else None
+        )
+        core_sa_mom = (
+            rate(indexes["core_sa"][month], indexes["core_sa"][prev])
+            if prev in indexes["core_sa"]
+            else None
+        )
+        # 2025-10 官方指数是 "-"（拨款中断），同比算不出来，但环比仍可发布。
+        if nsa_yoy is None and nsa_mom is None and core_nsa_yoy is None and core_sa_mom is None:
             continue
         rows.append({
             "month": month,
-            "nsa_yoy": rate(indexes["nsa"][month], indexes["nsa"][year_ago]),
-            "nsa_mom": rate(indexes["nsa"][month], indexes["nsa"][prev]),
-            "core_nsa_yoy": rate(indexes["core_nsa"][month], indexes["core_nsa"][year_ago]),
-            "core_sa_mom": rate(indexes["core_sa"][month], indexes["core_sa"][prev]),
+            "nsa_yoy": nsa_yoy,
+            "nsa_mom": nsa_mom,
+            "core_nsa_yoy": core_nsa_yoy,
+            "core_sa_mom": core_sa_mom,
         })
     if len(rows) <= WINDOW:
         raise RuntimeError("可比较月份不足 36 个")
     return rows
 
 
-def one_decimal(value: Decimal) -> str:
+def one_decimal(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
     return str(value.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
@@ -206,13 +223,24 @@ def extremes(rows: list[dict[str, Any]]) -> list[tuple[str, str, str | None]]:
     hits: list[tuple[str, str, str | None]] = []
     for key, _label in FIELDS:
         current = latest[key]
-        highest = max(row[key] for row in prior)
-        lowest = min(row[key] for row in prior)
+        if current is None:
+            continue
+        prior_vals = [row[key] for row in prior if row[key] is not None]
+        if not prior_vals:
+            continue
+        highest = max(prior_vals)
+        lowest = min(prior_vals)
         if current > highest:
-            anchor = next((row["month"] for row in reversed(rows[:-1]) if row[key] >= current), None)
+            anchor = next(
+                (row["month"] for row in reversed(rows[:-1]) if row[key] is not None and row[key] >= current),
+                None,
+            )
             hits.append((key, "高", anchor))
         elif current < lowest:
-            anchor = next((row["month"] for row in reversed(rows[:-1]) if row[key] <= current), None)
+            anchor = next(
+                (row["month"] for row in reversed(rows[:-1]) if row[key] is not None and row[key] <= current),
+                None,
+            )
             hits.append((key, "低", anchor))
     return hits
 
@@ -227,6 +255,9 @@ def build_news(latest: dict[str, Any], hits: list[tuple[str, str, str | None]]) 
     hit_map = {key: (kind, anchor) for key, kind, anchor in hits}
     for key, label in FIELDS:
         number = one_decimal(latest[key])
+        if number is None:
+            bits.append(f"{label}因对比月官方指数缺失，未计算")
+            continue
         clause = f"{label}录得 {number}%"
         if key in hit_map:
             kind, anchor = hit_map[key]

@@ -33,6 +33,8 @@ rc=0
     echo "[$(ts)] 3/3 flash → Lark（仅最新持仓跳变，新闻体）..."
     $VENV strategy-mstr/flash.py --push --no-daily \
       || echo "[$(ts)]   [WARN] strategy-mstr flash 失败,继续"
+    $VENV to_parquet_misc.py --modules strategy-mstr \
+      || echo "[$(ts)]   [WARN] strategy-mstr parquet 失败,继续"
   else
     # 下载失败就不要镜像:前端继续读昨天的 json,好过被半截数据覆盖。
     echo "[$(ts)]   [ERROR] 1.download.py 失败,跳过镜像与 flash"

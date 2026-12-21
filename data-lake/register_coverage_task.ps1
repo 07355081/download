@@ -5,14 +5,14 @@
 #
 # 时间选在本机时间 10:30（VPS 每日任务 09:00 CST 完成下载+派生 parquet 后，
 # 留出本机 30 分钟拉取窗口的缓冲）。只写日志/退出码，不产出网页数据、不发通知——
-# 要看结果就读 E:\data-pipeline\logs\coverage_YYYYMMDD.log，或用
+# 要看结果就读 D:\data-pipeline\logs\coverage_YYYYMMDD.log，或用
 # `schtasks /query /tn "\DataLake Coverage Check" /fo LIST /v` 看「上次结果」
 # （0=正常，1=有 ERROR，需要打开当天日志看细节）。
 #
 # 幂等：重复运行会用 /F 覆盖同名任务。
 
 $TaskName = "\DataLake Coverage Check"
-$ScriptPath = "/mnt/e/Code/data-download/data-lake/check_lake_coverage.py"
+$ScriptPath = "/mnt/d/Code/data-download/data-lake/check_lake_coverage.py"
 
 $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>

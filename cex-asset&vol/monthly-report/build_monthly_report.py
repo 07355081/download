@@ -51,7 +51,7 @@ SPOT_EXCHANGES = [
 ]
 FUTURES_EXCHANGES = [
     "Binance", "OKX", "Bybit", "Coinbase", "Hyperliquid", "Bitget", "Gate", "HTX",
-    "Deribit", "Kraken", "KuCoin", "Crypto.com",
+    "MEXC", "Deribit", "Kraken", "KuCoin", "Crypto.com",
 ]
 TRAFFIC_EXCHANGES = [
     "Binance", "OKX", "Coinbase", "KuCoin", "Bybit", "Bitget", "Kraken", "Upbit",
@@ -323,14 +323,14 @@ def parse_traffic_pdf(path: Path) -> dict:
         )
 
     month_match = re.search(MONTH_PATTERN, cover)
-    if not month_match:
-        yyyymm = re.fullmatch(r"(\d{4})(\d{2})", path.stem)
-        if not yyyymm:
-            raise ValueError(f"month not found in {path.name}")
-        year, month_num = int(yyyymm.group(1)), int(yyyymm.group(2))
-    else:
+    if month_match:
         month_name, year = month_match.group(1), int(month_match.group(2))
         month_num = MONTH_NAME_TO_NUM[month_name]
+    else:
+        key = pdf_month_key(path)
+        if not key:
+            raise ValueError(f"month not found in {path.name}")
+        year, month_num = key
 
     visit_match = re.search(
         r"(?:Monthly visits|每月访问量)\s+([\d,.]+[KMB]?)", overview
@@ -372,7 +372,7 @@ def pdf_month_key(path: Path) -> tuple[int, int] | None:
         if 1 <= month <= 12:
             return year, month
     m = re.search(
-        r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)_(\d{4})$",
+        r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)_(\d{4})(?:\s*\(\d+\))?$",
         path.stem,
         re.I,
     )
@@ -396,10 +396,19 @@ def discover_traffic_pdfs() -> list[Path]:
 
 def load_traffic_from_pdfs() -> tuple[pd.Timestamp, dict[str, dict]]:
     records = []
+    skipped: list[str] = []
     for path in discover_traffic_pdfs():
-        rec = parse_traffic_pdf(path)
+        try:
+            rec = parse_traffic_pdf(path)
+        except ValueError as exc:
+            skipped.append(f"{path.parent.name}/{path.name}: {exc}")
+            continue
         if rec["exchange"] in TRAFFIC_EXCHANGES:
             records.append(rec)
+    if skipped:
+        print("[traffic] skipped unreadable PDFs:")
+        for item in skipped:
+            print(f"  - {item}")
     if not records:
         raise FileNotFoundError(f"no PDFs in {TRAFFIC_DIR}")
 
@@ -413,19 +422,35 @@ def load_traffic_from_pdfs() -> tuple[pd.Timestamp, dict[str, dict]]:
     return curr_month, by_exchange
 
 
+def as_month_timestamp(col) -> pd.Timestamp | None:
+    """Month column from a prior report. Excel often stores the header as a serial."""
+    if isinstance(col, pd.Timestamp):
+        return col.normalize()
+    if isinstance(col, datetime):
+        return pd.Timestamp(col).normalize()
+    if isinstance(col, (int, float)) and not isinstance(col, bool):
+        value = float(col)
+        if 20000 < value < 80000:
+            return (pd.Timestamp("1899-12-30") + pd.Timedelta(days=value)).normalize()
+        return None
+    try:
+        ts = pd.Timestamp(col)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if pd.isna(ts):
+        return None
+    return ts.normalize()
+
+
 def datetime_value_columns(df: pd.DataFrame) -> list:
     cols = []
     for col in df.columns:
         if col in ("Exchange", "MoM %", "Geographic Location") or str(col).startswith("Unnamed"):
             continue
-        if isinstance(col, (pd.Timestamp, datetime)):
-            cols.append(col)
-            continue
-        try:
-            cols.append(pd.Timestamp(col))
-        except (ValueError, TypeError):
-            continue
-    return sorted({pd.Timestamp(c) for c in cols})
+        ts = as_month_timestamp(col)
+        if ts is not None:
+            cols.append(ts)
+    return sorted(set(cols))
 
 
 def resolve_prev_source(curr_month: pd.Timestamp, explicit: Path | None) -> Path:
@@ -473,10 +498,9 @@ def load_prev_sheet(
     for col in df.columns:
         if col in ("Exchange", "MoM %", "Geographic Location") or str(col).startswith("Unnamed"):
             continue
-        try:
-            col_map[pd.Timestamp(col).normalize()] = col
-        except (ValueError, TypeError):
-            continue
+        ts = as_month_timestamp(col)
+        if ts is not None:
+            col_map[ts] = col
     target_raw = col_map[matched.normalize()]
     exchanges = [str(x) for x in df["Exchange"].tolist() if pd.notna(x) and str(x) != "SUM"]
     values: dict[str, float] = {}
@@ -499,6 +523,25 @@ def pick_values(values: dict[str, float], allowed: list[str]) -> dict[str, float
     return {k: v for k, v in values.items() if k in allowed_set}
 
 
+def with_pipeline_fallback(
+    report_vals: dict[str, float], pipeline_vals: dict[str, float]
+) -> dict[str, float]:
+    """上份月报还没有的交易所，用管线里同一个月的数补上月。
+
+    新加入名单的交易所否则只有本月、没有上月，进不了合计。
+    月报里已经有的交易所仍用已发布的数。
+    """
+    merged = dict(report_vals)
+    added: list[str] = []
+    for name, value in pipeline_vals.items():
+        if name not in merged:
+            merged[name] = value
+            added.append(name)
+    if added:
+        print(f"  上月月报没有、改用管线: {', '.join(added)}")
+    return merged
+
+
 def sum_picked(values: dict[str, float], exchanges: list[str]) -> float:
     return sum(float(values[ex]) for ex in exchanges if ex in values)
 
@@ -519,8 +562,12 @@ def print_prev_month_drift(
     prev_path: Path,
 ) -> None:
     """Print how much fresh pipeline prev-month data diverges from prior report."""
-    report_sum = sum_picked(report_vals, exchanges)
-    pipeline_sum = sum_picked(pipeline_vals, exchanges)
+    both = [ex for ex in exchanges if ex in report_vals and ex in pipeline_vals]
+    report_sum = sum_picked(report_vals, both)
+    pipeline_sum = sum_picked(pipeline_vals, both)
+    only_pipeline = [ex for ex in exchanges if ex in pipeline_vals and ex not in report_vals]
+    if only_pipeline:
+        print(f"  月报未收录、不计入上面的合计偏差: {', '.join(only_pipeline)}")
     sum_diff = rel_pct_diff(report_sum, pipeline_sum)
 
     print(f"\n[上月偏差] {prev_month:%Y-%m} {sheet_label} (沿用上份月报 {prev_path.name})")
@@ -800,7 +847,7 @@ def main() -> None:
     spot_curr = pick_values(
         load_pipeline_monthly(SPOT_MONTHLY_SHEET, curr_month, pipeline_xlsx), SPOT_EXCHANGES
     )
-    fut_prev = fut_prev_report
+    fut_prev = with_pipeline_fallback(fut_prev_report, fut_prev_pipeline)
     fut_curr = pick_values(
         load_pipeline_monthly(FUTURES_MONTHLY_SHEET, curr_month, pipeline_xlsx), FUTURES_EXCHANGES
     )

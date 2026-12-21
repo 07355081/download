@@ -3,8 +3,8 @@
 set -euo pipefail
 KEY="${KEY:-$HOME/.ssh/data-dashboard-prod}"
 HOST=root@47.74.6.207
-RH=/mnt/e/Code/data-download/robinhood-chain
-DD=/mnt/e/Code/data-download
+RH=/mnt/d/Code/data-download/robinhood-chain
+DD=/mnt/d/Code/data-download
 if [ ! -f "$RH/rwa_flash.py" ]; then
   RH="$(cd "$(dirname "$0")" && pwd)"
   DD="$(cd "$RH/.." && pwd)"

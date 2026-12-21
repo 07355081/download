@@ -2,11 +2,13 @@
 
 默认只打印（dry-run）；加 --push 才发群。
 
-双通道（与 defi-tvl / stablecoin 一致）：
-  - 【实时日常报告】：每个上海自然日成功推送最多一条（例行日报）
-  - 【历史阈值警报】：过线时另发一条（与日常分开；同日阈值最多一条）
-    · 多链合计 |日环比| ≥ GMGN_DOD_PCT（默认 15%）
-    · 或任一链 |日环比| ≥ GMGN_CHAIN_DOD_PCT（默认 25%）
+日常成交人人看得到，早上的任务只发过线稿（--threshold-only）。
+双通道仍可用：不加 --threshold-only 时，日常和阈值都会发。
+  - 【实时日常报告】：每个上海自然日成功推送最多一条。9 点前不发，
+    由早上 9:00 的任务发；那一趟失败时，当天 9 点后的整点任务补发。
+  - 【历史阈值警报】：过线才发（同日阈值最多一条）
+    · 多链合计 |日环比| ≥ GMGN_DOD_PCT（默认 8%）
+    · 或任一链 |日环比| ≥ GMGN_CHAIN_DOD_PCT（默认 15%）
     · 可选：合计成交额 ≥ GMGN_VOLUME_USD（默认 0=关闭）
 
 数据：优先读本模块最新 JSON；加 --refresh 则先跑 download。
@@ -53,9 +55,11 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 SEND_GAP_SEC = 0.5
 
 # 默认阈值：与 ETF「过线才推」同思路；可用环境变量覆盖。
-DEFAULT_DOD_PCT = 15.0
-DEFAULT_CHAIN_DOD_PCT = 25.0
+DEFAULT_DOD_PCT = 8.0
+DEFAULT_CHAIN_DOD_PCT = 15.0
 DEFAULT_VOLUME_USD = 0.0  # 0=不按绝对成交额触发
+# 日常新闻用早上 9 点这一档的滚动 24h。整点轻量任务在每小时 :15。
+DAILY_PUSH_HOUR = 9
 
 CHAIN_LABEL = {
     "sol": "Solana",
@@ -168,6 +172,12 @@ def log_has(needle: str) -> bool:
     if not needle or not LOG_PATH.exists():
         return False
     return needle in LOG_PATH.read_text(encoding="utf-8", errors="replace")
+
+
+def daily_push_due(now: datetime | None = None) -> bool:
+    """上海时间到达 DAILY_PUSH_HOUR 之后才发当天日常。"""
+    current = now or datetime.now(TZ_CN)
+    return current.hour >= DAILY_PUSH_HOUR
 
 
 def already_pushed_daily(day: str) -> bool:
@@ -453,7 +463,14 @@ def main() -> int:
     # 1) 日常报告：每天一条
     if do_daily:
         daily_text = with_mark(LARK_MARK_DAILY, body)
-        if not args.force and already_pushed_daily(day):
+        now_cn = datetime.now(TZ_CN)
+        if not args.force and not daily_push_due(now_cn):
+            print(
+                f"[skip] 日常：未到 {DAILY_PUSH_HOUR:02d}:00"
+                f"（现在 {now_cn.strftime('%H:%M')}）",
+                file=sys.stderr,
+            )
+        elif not args.force and already_pushed_daily(day):
             print(f"[skip] 日常：{day} 今日已推送（可用 --force）", file=sys.stderr)
         else:
             if not push_one(

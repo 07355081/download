@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/hyperliquid
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/hyperliquid
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=20 "$HOST" \
   'mkdir -p /root/data-download/hyperliquid/output/json /root/dashboard/public/json/hyperliquid'

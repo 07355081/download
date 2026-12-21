@@ -6,7 +6,7 @@
 # 幂等：重复运行会用 /F 覆盖同名任务，方便以后改了 pull_outbox.sh 路径/调度再执行一次即可。
 
 $TaskName = "\DataLake Pull Outbox"
-$ScriptPath = "/mnt/e/Code/data-download/data-lake/pull_outbox.sh"
+$ScriptPath = "/mnt/d/Code/data-download/data-lake/pull_outbox.sh"
 $Command = "wsl.exe -d Ubuntu -u root -- bash $ScriptPath"
 
 $xml = @"

@@ -28,7 +28,7 @@ DASHBOARD_MAP: dict[str, str] = {
     "bnb-spot": f"{BASE}/dashboard/exchange_volume",
     "bianrensheng-spot": f"{BASE}/dashboard/meme-markets",
     "rh-meme-mcap": f"{BASE}/dashboard/robinhood-chain",
-    "tokenized-treasuries": f"{BASE}/dashboard/treasuries",
+    "tokenized-treasuries": f"{BASE}/dashboard/lark-feeds/eth-tokenized-treasuries",
     "strc-apxusd": f"{BASE}/dashboard/treasuries",
     "btc-weekly-move": f"{BASE}/dashboard/btc-indicators",
     "eth-quarter": f"{BASE}/dashboard/eth-indicators",

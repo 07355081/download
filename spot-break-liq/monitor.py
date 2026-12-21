@@ -1,5 +1,8 @@
 """OKX 现货关口突破/跌破 + CoinGlass 全球 24h 爆仓 → Lark【历史阈值警报】。
 
+警报盯日常页，不单独做页面。爆仓新闻链到合约持仓，关口新闻链到对应价格页。
+同一份 24 小时快照写到 public/json，供合约页展示。
+
 - 跌破：价格从上方向下穿过关口；回到关口上方后可再次触发。
 - 突破：价格从下方向上穿过关口；回到关口下方后可再次触发。
 - 同方向、同关口、同上海日只发一次。
@@ -31,16 +34,18 @@ HERE = Path(__file__).resolve().parent
 STATE_PATH = HERE / "state.json"
 LOG_PATH = HERE / "monitor.log"
 OUT_JSON = HERE / "output" / "json" / "latest.json"
-DASHBOARD_JSON = Path("/root/dashboard/public/json/spot-break-liq/latest.json")
 TZ_CN = timezone(timedelta(hours=8))
-PAGE = "https://data.wublock123.com/dashboard/lark-feeds/spot-break-liq"
-HISTORY_DAYS = 120
+SITE = "https://data.wublock123.com"
+LIQ_PAGE = f"{SITE}/dashboard/futures"
+PRICE_PAGES = {
+    "BTC-USDT": f"{SITE}/dashboard/btc-price-band",
+    "ETH-USDT": f"{SITE}/dashboard/eth-indicators",
+    "SOL-USDT": f"{SITE}/dashboard/lark-feeds/solana-quarter",
+}
 
 OKX_TICKERS = "https://www.okx.com/api/v5/market/tickers?instType=SPOT"
-OKX_CANDLES = "https://www.okx.com/api/v5/market/candles"
 CG_LIQ_URL = "https://open-api-v4.coinglass.com/api/futures/liquidation/exchange-list?range=24h"
 CG_COIN_LIQ_URL = "https://open-api-v4.coinglass.com/api/futures/liquidation/coin-list?range=24h"
-PAGE_HOME = PAGE
 
 # Round levels for break alerts (USD).
 LEVELS: dict[str, list[float]] = {
@@ -137,104 +142,19 @@ def save_state(state: dict[str, Any]) -> None:
     tmp.replace(STATE_PATH)
 
 
-def _load_prior_latest() -> dict[str, Any]:
-    for path in (OUT_JSON, DASHBOARD_JSON):
-        if not path.is_file():
-            continue
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if isinstance(doc, dict):
-            return doc
-    return {}
-
-
-def fetch_okx_daily_closes(inst: str, limit: int = HISTORY_DAYS) -> list[dict[str, Any]]:
-    """OKX 日 K 收盘，旧→新。"""
-    url = f"{OKX_CANDLES}?instId={inst}&bar=1D&limit={min(limit, 300)}"
-    try:
-        payload = http_json(url)
-    except (urllib.error.URLError, TimeoutError, RuntimeError, json.JSONDecodeError, ValueError):
-        return []
-    rows = payload.get("data") if isinstance(payload, dict) else None
-    if not isinstance(rows, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, (list, tuple)) or len(row) < 5:
-            continue
-        try:
-            ts_ms = int(row[0])
-            close = float(row[4])
-        except (TypeError, ValueError):
-            continue
-        day = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
-        out.append({"month": day, "usd": close})
-    out.sort(key=lambda item: item["month"])
-    return out
-
-
 def write_latest_json(
     prices: dict[str, dict[str, float]],
     liq: dict[str, float],
     liq_coins: dict[str, dict[str, float]],
     now: datetime,
-    latest_event: dict[str, Any] | None = None,
 ) -> Path:
-    """落盘看板可读 JSON：现货三币 + 爆仓柱 + 日收盘序列（供 lark-feeds 画图）。"""
-    prior = _load_prior_latest()
-    day = now.strftime("%Y-%m-%d")
+    """落盘合约页用的 24 小时爆仓快照。不维护单独的关口页。"""
     asof = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    prior_series = prior.get("series") if isinstance(prior.get("series"), list) else []
-    by_label: dict[str, list[dict[str, Any]]] = {}
-    for block in prior_series:
-        if not isinstance(block, dict):
-            continue
-        label = str(block.get("label") or "")
-        months = block.get("months")
-        if not label or not isinstance(months, list):
-            continue
-        kept: list[dict[str, Any]] = []
-        for row in months:
-            if not isinstance(row, dict):
-                continue
-            m = str(row.get("month") or "")
-            usd = row.get("usd")
-            if m and isinstance(usd, (int, float)):
-                kept.append({"month": m, "usd": float(usd)})
-        by_label[label] = kept
-
     label_map = [
         ("BTC-USDT", "比特币", "BTC"),
         ("ETH-USDT", "以太坊", "ETH"),
         ("SOL-USDT", "SOL", "SOL"),
     ]
-    series_out: list[dict[str, Any]] = []
-    for inst, label_zh, label_en in label_map:
-        rows = [r for r in by_label.get(label_zh, []) if r["month"] != day]
-        if len(rows) < 2:
-            seeded = fetch_okx_daily_closes(inst, HISTORY_DAYS)
-            if seeded:
-                rows = [r for r in seeded if r["month"] != day]
-        rows.append({"month": day, "usd": round(float(prices[inst]["last"]), 6)})
-        # de-dupe by day, keep last
-        merged: dict[str, float] = {}
-        for row in rows:
-            merged[row["month"]] = float(row["usd"])
-        rows = [{"month": k, "usd": round(v, 6)} for k, v in sorted(merged.items())][-HISTORY_DAYS:]
-        series_out.append({"label": label_zh, "labelEn": label_en, "months": rows})
-
-    primary_inst = "BTC-USDT"
-    if latest_event and latest_event.get("inst") in prices:
-        primary_inst = str(latest_event["inst"])
-    elif isinstance(prior.get("primary_inst"), str) and prior["primary_inst"] in prices:
-        # keep last break focus for a bit when no new event this tick
-        if prior.get("latest_event"):
-            primary_inst = str(prior["primary_inst"])
-
-    primary = prices[primary_inst]
     assets = []
     for inst, label_zh, label_en in label_map:
         px = prices[inst]
@@ -246,55 +166,21 @@ def write_latest_json(
                 "name": label_zh,
                 "price": round(px["last"], 6),
                 "chg_24h_pct": round(px["chg24"], 4),
-                "high_24h": round(px.get("high24") or 0, 6) or None,
-                "low_24h": round(px.get("low24") or 0, 6) or None,
-                "vol_ccy_24h": round(px.get("vol_ccy24") or 0, 2),
                 "liq_24h_usd": round(float(coin.get("total") or 0), 2) or None,
             }
         )
-
-    event_out = None
-    if latest_event:
-        event_out = {
-            "id": latest_event.get("id"),
-            "kind": latest_event.get("kind"),
-            "direction": latest_event.get("direction"),
-            "inst": latest_event.get("inst"),
-            "level": latest_event.get("level"),
-            "price": latest_event.get("price"),
-            "asof": asof,
-            "day": day,
-        }
-    elif isinstance(prior.get("latest_event"), dict):
-        event_out = prior["latest_event"]
 
     payload = {
         "updated_at": asof,
         "source": "OKX spot tickers + CoinGlass liquidation exchange-list/coin-list",
         "name": "spot-break-liq",
-        "primary_inst": primary_inst,
-        "live": {
-            "asof": asof,
-            "okx_price": round(primary["last"], 6),
-            "price": round(primary["last"], 6),
-            "chg_24h_pct": round(primary["chg24"], 4),
-            "high_24h": round(primary.get("high24") or 0, 6) or None,
-            "low_24h": round(primary.get("low24") or 0, 6) or None,
-            "symbol": LABELS.get(primary_inst, primary_inst),
-        },
         "assets": assets,
         "liq_24h": {
             "total": round(liq["total"], 2),
             "long": round(liq["long"], 2),
             "short": round(liq["short"], 2),
         },
-        "top": [
-            {"name": "全球多单爆仓", "fees_usd": round(liq["long"], 2)},
-            {"name": "全球空单爆仓", "fees_usd": round(liq["short"], 2)},
-        ],
-        "series": series_out,
-        "latest_event": event_out,
-        "page": PAGE,
+        "page": LIQ_PAGE,
     }
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT_JSON.with_suffix(".json.tmp")
@@ -600,7 +486,7 @@ def build_break_text(
         bits.append(f"{other_label}现报 {fmt_price(opx['last'])}，24 小时{fmt_chg(opx['chg24'])}")
     if bits:
         lines.append("；".join(bits) + "。")
-    lines.append(PAGE_HOME)
+    lines.append(PRICE_PAGES.get(inst, LIQ_PAGE))
     return "\n".join(lines)
 
 
@@ -618,7 +504,7 @@ def build_liq_text(event: dict[str, Any], prices: dict[str, dict[str, float]]) -
             f"以太坊 {fmt_price(prices['ETH-USDT']['last'])}（24 小时{fmt_chg(prices['ETH-USDT']['chg24'])}），"
             f"SOL {fmt_price(prices['SOL-USDT']['last'])}（24 小时{fmt_chg(prices['SOL-USDT']['chg24'])}）。"
         ),
-        PAGE_HOME,
+        LIQ_PAGE,
     ]
     return "\n".join(lines)
 
@@ -721,16 +607,8 @@ def main() -> int:
     # Always refresh last prices so the next cross can be detected.
     state["prices"] = {k: v["last"] for k, v in prices.items()}
 
-    focus_event: dict[str, Any] | None = None
-    for _msg_id, _text, event in messages:
-        if event.get("kind") in ("break", "breakup"):
-            focus_event = event
-            break
-    if focus_event is None and messages:
-        focus_event = messages[0][2]
-
     try:
-        out_path = write_latest_json(prices, liq, liq_coins, now, focus_event)
+        out_path = write_latest_json(prices, liq, liq_coins, now)
         print(f"[json] {out_path}", file=sys.stderr)
     except OSError as exc:
         print(f"[WARN] 写 latest.json 失败: {exc}", file=sys.stderr)

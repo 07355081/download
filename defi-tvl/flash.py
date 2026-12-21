@@ -52,9 +52,9 @@ LARK_MARK_THRESHOLD = "【历史阈值警报】"
 LARK_MARK_SPECIAL = "【季度特殊警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/defi-tvl"
 
-DEFAULT_GLOBAL_DOD_PCT = 3.0  # 全球日环比 |%|
-DEFAULT_CHAIN_DOD_PCT = 8.0  # 单链日环比 |%|
-DEFAULT_CHAIN_QOQ_PCT = 80.0  # 单链完整季环比 %
+DEFAULT_GLOBAL_DOD_PCT = 2.0  # 全球日环比 |%|
+DEFAULT_CHAIN_DOD_PCT = 5.0  # 单链日环比 |%|
+DEFAULT_CHAIN_QOQ_PCT = 40.0  # 单链完整季环比 %
 HISTORY_SCAN_DAYS = 60
 DEFAULT_HISTORY_LIMIT = 4
 
@@ -369,9 +369,9 @@ def evaluate_special(
                     f"此前连续三个季度下降后回升"
                 )
                 suffix = f"qoq-rebound-{last[0]}"
-            elif last[2] is not None and abs(last[2]) >= 25:
+            elif last[2] is not None and abs(last[2]) >= 15:
                 reasons.append(
-                    f"{last[0]} 全球 TVL 约 {fmt_yi(last[1])}，季环比 {fmt_pct(float(last[2]))}（|Δ|≥25%）"
+                    f"{last[0]} 全球 TVL 约 {fmt_yi(last[1])}，季环比 {fmt_pct(float(last[2]))}（|Δ|≥15%）"
                 )
                 suffix = suffix or f"qoq-global-{last[0]}"
 

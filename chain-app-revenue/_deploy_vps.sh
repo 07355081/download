@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-MOD=/mnt/e/Code/data-download/chain-app-revenue
-DD=/mnt/e/Code/data-download
+MOD=/mnt/d/Code/data-download/chain-app-revenue
+DD=/mnt/d/Code/data-download
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=15 "$HOST" \
   'mkdir -p /root/data-download/chain-app-revenue/output/json'
 scp -i "$KEY" -o IdentitiesOnly=yes \

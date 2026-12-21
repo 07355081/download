@@ -4,10 +4,10 @@
 
 过线（任一）：
 - DEX 累积成交跨过新的 10 亿美元整数关口
-- 日成交 |环比| ≥ 50%
+- 成交 |环比| ≥ 50%（周序列时是较上一周）
 - AUM 创本通道新高，或 |日环比| ≥ 10%
 - 持有者创本通道新高
-- CRCLx 日成交 ≥ 2000 万美元
+- CRCLx 成交 ≥ 2000 万美元；周序列按一周口径，阈值为 1.4 亿美元
 
 首日建基线不推；缓存 stale 不推。
 """
@@ -130,6 +130,8 @@ def main() -> int:
     state = load_json(STATE_PATH)
     sent = set(state.get("sentIds") or [])
     day = str(doc.get("day") or "")
+    weekly = doc.get("frequency") == "weekly"
+    period_word = "周" if weekly else "日"
     if not day:
         print("[skip] no day")
         return 0
@@ -170,7 +172,11 @@ def main() -> int:
         state["last_cumul_gate"] = gate
 
     if isinstance(dod, (int, float)) and abs(float(dod)) >= DOD_VOL:
-        reasons.append(f"DEX 日成交较前一日约 {float(dod):+.1f}%")
+        reasons.append(
+            f"DEX 周成交较上一周约 {float(dod):+.1f}%"
+            if weekly
+            else f"DEX 日成交较前一日约 {float(dod):+.1f}%"
+        )
         tags.append("volDod")
 
     peak_aum = state.get("peak_aum")
@@ -198,8 +204,9 @@ def main() -> int:
         elif not isinstance(peak_h, int):
             state["peak_holders"] = holders
 
-    if isinstance(crclx, (int, float)) and float(crclx) >= CRCLX_MIN:
-        reasons.append(f"CRCLx 日成交约 {yi(float(crclx))}")
+    crclx_min = CRCLX_MIN * 7 if weekly else CRCLX_MIN
+    if isinstance(crclx, (int, float)) and float(crclx) >= crclx_min:
+        reasons.append(f"CRCLx {period_word}成交约 {yi(float(crclx))}")
         tags.append("crclx")
 
     if not reasons:
@@ -213,7 +220,7 @@ def main() -> int:
         return 0
 
     now = datetime.now(TZ_CN).strftime("%Y-%m-%d %H:%M")
-    line2 = f"{day}：DEX 日成交约 {yi(float(daily) if isinstance(daily, (int, float)) else None)}"
+    line2 = f"{day}：DEX {period_word}成交约 {yi(float(daily) if isinstance(daily, (int, float)) else None)}"
     if isinstance(dod, (int, float)):
         line2 += f"（环比 {float(dod):+.1f}%）"
     line2 += f"，累积约 {yi(float(cumul) if isinstance(cumul, (int, float)) else None)}"
@@ -221,7 +228,7 @@ def main() -> int:
     if isinstance(holders, int):
         line2 += f"，持有者约 {holders:,}"
     if isinstance(crclx, (int, float)):
-        line2 += f"，CRCLx 日成交约 {yi(float(crclx))}"
+        line2 += f"，CRCLx {period_word}成交约 {yi(float(crclx))}"
     line2 += "。口径为面板 DEX 成交与 Total AUM / Unique Holders，非 CEX+铸造合计；与外电可能略有差异。"
     text = (
         f"吴说获悉，据吴说数据中心统计（Dune xStocks 官方面板缓存），截至 {now}（UTC+8），"

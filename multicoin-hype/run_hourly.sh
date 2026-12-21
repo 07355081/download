@@ -10,5 +10,6 @@ DEST=/root/dashboard/public/json
 {
   echo "======== [$(date '+%Y-%m-%d %H:%M:%S')] multicoin-hype ========"
   $VENV multicoin-hype/watch.py --push
-  $VENV copy_to_dashboard.py --only multicoin-hype --dest "$DEST"
+  mkdir -p "$DEST/multicoin-hype"
+  cp -a multicoin-hype/output/json/transfers.json "$DEST/multicoin-hype/transfers.json"
 } >> "$LOG" 2>&1

@@ -170,6 +170,68 @@ def last_closed_month(today: datetime) -> str:
     return prev.strftime("%Y-%m")
 
 
+def completed_day(ts: object, today_iso: str) -> str | None:
+    try:
+        day = datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d")  # type: ignore[arg-type]
+    except (TypeError, ValueError, OSError):
+        return None
+    if day >= today_iso:
+        return None
+    return day
+
+
+def load_holders_revenue(today_iso: str) -> list[dict[str, Any]]:
+    """CARDS 回购给持有人的部分。当天未收盘的桶丢掉。前面的全零日不进图。"""
+    try:
+        doc = http_json(f"{API}/summary/fees/{SLUG}?dataType=dailyHoldersRevenue")
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"[warn] 持有人回购: {exc}")
+        return []
+    rows: list[dict[str, Any]] = []
+    for pt in doc.get("totalDataChart") or []:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+            continue
+        day = completed_day(pt[0], today_iso)
+        if not day or not isinstance(pt[1], (int, float)):
+            continue
+        rows.append({"day": day, "usd": round(float(pt[1]), 2)})
+    first = next((i for i, row in enumerate(rows) if row["usd"] > 0), len(rows))
+    return rows[first:]
+
+
+def load_chain_fees(today_iso: str) -> list[dict[str, Any]]:
+    """费用按链。只留近 180 个完整日，全零的链不进图。"""
+    try:
+        doc = http_json(f"{API}/summary/fees/{SLUG}")
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"[warn] 按链费用: {exc}")
+        return []
+    by_chain: dict[str, list[dict[str, Any]]] = {}
+    for pt in doc.get("totalDataChartBreakdown") or []:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2 or not isinstance(pt[1], dict):
+            continue
+        day = completed_day(pt[0], today_iso)
+        if not day:
+            continue
+        for chain, protocols in pt[1].items():
+            if not isinstance(chain, str):
+                continue
+            total = 0.0
+            if isinstance(protocols, dict):
+                total = sum(float(v) for v in protocols.values() if isinstance(v, (int, float)))
+            elif isinstance(protocols, (int, float)):
+                total = float(protocols)
+            by_chain.setdefault(chain, []).append({"month": day, "usd": round(total, 2)})
+    series: list[dict[str, Any]] = []
+    for chain, points in by_chain.items():
+        tail = points[-180:]
+        if sum(point["usd"] for point in tail) <= 0:
+            continue
+        series.append({"label": chain, "labelEn": chain, "months": tail})
+    series.sort(key=lambda row: -sum(point["usd"] for point in row["months"][-30:]))
+    return series
+
+
 def monthly_totals(daily: dict[str, float]) -> dict[str, float]:
     out: dict[str, float] = {}
     for day, val in daily.items():
@@ -220,6 +282,14 @@ def main() -> int:
     months = monthly_totals(daily)
     # 只保留已闭合月
     closed_months = {ym: v for ym, v in months.items() if month_end(ym) < today.isoformat()}
+    if closed not in closed_months and not str(source).startswith("http"):
+        url = f"{API}/summary/fees/{SLUG}?dataType=dailyRevenue"
+        print(f"[collector-crypt] 本地日序列没有 {closed}，改拉 {url}")
+        doc = http_json(url)
+        daily = parse_daily_from_llama(doc)
+        source = url
+        months = monthly_totals(daily)
+        closed_months = {ym: v for ym, v in months.items() if month_end(ym) < today.isoformat()}
     if closed not in closed_months:
         print(f"[skip] 最近闭合月 {closed} 尚无数据")
         return 0
@@ -233,16 +303,21 @@ def main() -> int:
         {"month": ym, "revenue_usd": round(float(v), 2)}
         for ym, v in sorted(closed_months.items())
     ]
+    today_iso = today.isoformat()
+    holders = load_holders_revenue(today_iso)
+    chains = load_chain_fees(today_iso)
     payload = {
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": source,
         "slug": SLUG,
-        "note": "DefiLlama dailyRevenue 自然月加总。非 zkayAPE 扭蛋/卡包/毛利。",
+        "note": "月收入是 DefiLlama dailyRevenue 的自然月合计。按链费用和持有人回购来自同一接口的拆分。",
         "latest_closed_month": closed,
         "latest_revenue_usd": round(rev, 2),
         "prior_high_usd": round(prior_high, 2) if prior_high is not None else None,
         "is_ath": is_ath,
         "months": series[-24:],
+        "holders_revenue_daily": holders,
+        "chain_fees": chains,
     }
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT_PATH.with_suffix(".json.tmp")

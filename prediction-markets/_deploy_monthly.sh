@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY="${KEY:-$HOME/.ssh/data-dashboard-prod}"
 HOST=root@47.74.6.207
-MOD=/mnt/e/Code/data-download/prediction-markets
-DD=/mnt/e/Code/data-download
+MOD=/mnt/d/Code/data-download/prediction-markets
+DD=/mnt/d/Code/data-download
 SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25)
 SCP=(scp -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25)
 

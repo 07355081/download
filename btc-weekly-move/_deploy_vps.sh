@@ -2,7 +2,7 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download
 DST=/root/data-download
 sed -i 's/\r$//' "$SRC/btc-weekly-move/download.py" "$SRC/btc-weekly-move/flash.py" "$SRC/run_misc_daily.sh" "$SRC/copy_to_dashboard.py"
 ssh -i "$KEY" -o IdentitiesOnly=yes "$HOST" "mkdir -p $DST/btc-weekly-move/output/json"

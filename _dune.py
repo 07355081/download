@@ -52,7 +52,8 @@ KNOWN_QUERY_CREDIT_FLOOR = {
     8073404: 138.0,  # robinhood rwa_aum
     8024180: 500.0,  # 全历史,禁止自动执行
     8260046: 500.0,  # UNI 全历史,禁止自动执行
-    8958296: 1.0,  # Coinbase Base 股票代币 DEX 日成交
+    8958296: 1.0,  # 旧查询已删除
+    9240982: 1.0,  # Coinbase Base 股票代币 DEX 日成交
 }
 LEDGER_PATH = Path(__file__).resolve().parent / ".dune-credit-ledger.json"
 _LEDGER_LOCK = LEDGER_PATH.with_suffix(".lock")

@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY="${HOME}/.ssh/data-dashboard-prod"
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/edge-spot
-DD=/mnt/e/Code/data-download
+SRC=/mnt/d/Code/data-download/edge-spot
+DD=/mnt/d/Code/data-download
 CTL=/tmp/dd-ssh-edgespot-%r@%h:%p
 
 for i in 1 2 3 4 5; do

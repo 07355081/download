@@ -42,7 +42,7 @@ EXPECTED: dict[str, set[str]] = {
 FRESH_HOURS = 30          # 交易所已出现过数据，但最新 ingested_at 超过这个时长 → 判定"停更"
 PULL_LOG_STALE_MIN = 90   # 今日拉取日志超过这个分钟数没有新记录 → 判定"传输层可能挂了"
 
-RUNTIME_DIR = Path("/mnt/e/data-pipeline") if not sys.platform.startswith("win") else Path("E:/data-pipeline")
+RUNTIME_DIR = Path("/mnt/d/data-pipeline") if not sys.platform.startswith("win") else Path("D:/data-pipeline")
 PULL_LOG_DIR = RUNTIME_DIR / "logs"
 CHECK_LOG_DIR = RUNTIME_DIR / "logs"
 

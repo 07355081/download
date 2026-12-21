@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-SRC=/mnt/e/Code/data-download/bianrensheng-spot
-SBL=/mnt/e/Code/data-download/spot-break-liq
+SRC=/mnt/d/Code/data-download/bianrensheng-spot
+SBL=/mnt/d/Code/data-download/spot-break-liq
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=15 "$HOST" \
   'mkdir -p /root/data-download/bianrensheng-spot/output/json /root/dashboard/public/json/bianrensheng-spot'

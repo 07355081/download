@@ -161,7 +161,7 @@ def build_news(row: dict[str, Any], total_ath: bool, rp_ath: bool) -> str:
     return (
         f"据吴说数据中心统计，{y} 年 {m} 月加密支付卡（Paymentscan 卡商口径）合计成交约 {yi(total)}，"
         f"{flag}。其中 RedotPay 约 {yi(rp)}{share_bit}。{cum_bit}"
-        f"口径为 Paymentscan 公开首页 spends 近似，含部分自报/链下数据，非 Dune 面板；数字可能与外电略有差异。"
+        f"口径为 Paymentscan 首页加密卡 offchain 分组，含 Other。不含未结束的当月。"
         f"\n{PAGE}"
     )
 

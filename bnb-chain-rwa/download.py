@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys_path = ROOT
+import sys
+if str(sys_path) not in sys.path:
+    sys.path.insert(0, str(sys_path))
+from _rwa_page import fetch_html, table_rows  # noqa: E402
+
 OUT = HERE / "output" / "json" / "bnb_chain_rwa.json"
 PAGE = "https://app.rwa.xyz/"
 NETWORK_NAME = "BNB Chain"
@@ -22,12 +29,6 @@ UA = "dashboard-data/bnb-chain-rwa"
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def fetch_html() -> str:
-    req = urllib.request.Request(PAGE, headers={"User-Agent": UA, "Accept": "text/html"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read().decode("utf-8", "replace")
 
 
 def cell_num(value: Any) -> float | None:
@@ -39,43 +40,31 @@ def cell_num(value: Any) -> float | None:
 
 
 def parse_networks(html: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S)
-    if not match:
-        raise RuntimeError("页面没有 __NEXT_DATA__")
-    props = json.loads(match.group(1))["props"]["pageProps"]
-    tabs = (props.get("leagueTableTabs") or {}).get("all") or []
     target: dict[str, Any] | None = None
     networks: list[dict[str, Any]] = []
-    for tab in tabs:
-        if not isinstance(tab, dict) or tab.get("key") != "networks":
+    for row in table_rows(html, "networks"):
+        name = str((row.get("group") or {}).get("name") or "").strip()
+        usd = cell_num(row.get("value"))
+        if not name or usd is None:
             continue
-        if tab.get("loginRequired"):
-            continue
-        for row in ((tab.get("data") or {}).get("rows") or []):
-            if not isinstance(row, dict):
-                continue
-            name = str((row.get("group") or {}).get("name") or "").strip()
-            usd = cell_num(row.get("value"))
-            if not name or usd is None:
-                continue
-            item: dict[str, Any] = {"name": name, "usd": usd, "market_cap": usd}
-            ago = cell_num(row.get("value_7d_ago"))
-            if ago is not None:
-                item["usd_7d_ago"] = ago
-            chg = row.get("value_7d_change")
-            if isinstance(chg, (int, float)):
-                item["chg_7d_pct"] = float(chg) * 100.0
-            share = row.get("market_share_pct")
-            if isinstance(share, (int, float)):
-                item["share_pct"] = float(share) * 100.0
-            networks.append(item)
-            if name == NETWORK_NAME:
-                target = {
-                    "usd": usd,
-                    "usd_7d_ago": ago,
-                    "chg_7d_pct": item.get("chg_7d_pct"),
-                    "share_pct": item.get("share_pct"),
-                }
+        item: dict[str, Any] = {"name": name, "usd": usd, "market_cap": usd}
+        ago = cell_num(row.get("value_7d_ago"))
+        if ago is not None:
+            item["usd_7d_ago"] = ago
+        chg = row.get("value_7d_change")
+        if isinstance(chg, (int, float)):
+            item["chg_7d_pct"] = float(chg) * 100.0
+        share = row.get("market_share_pct")
+        if isinstance(share, (int, float)):
+            item["share_pct"] = float(share) * 100.0
+        networks.append(item)
+        if name == NETWORK_NAME:
+            target = {
+                "usd": usd,
+                "usd_7d_ago": ago,
+                "chg_7d_pct": item.get("chg_7d_pct"),
+                "share_pct": item.get("share_pct"),
+            }
     if target is None:
         raise RuntimeError(f"找不到 {NETWORK_NAME} 网络市值")
     networks.sort(key=lambda row: -float(row["usd"]))
@@ -134,7 +123,7 @@ def enrich(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def main() -> int:
-    snap, networks = parse_networks(fetch_html())
+    snap, networks = parse_networks(fetch_html(PAGE))
     usd = float(snap["usd"])
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     hist = {r["time"]: r for r in load_history()}

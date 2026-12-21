@@ -13,6 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT_PATH = HERE / "output" / "json" / "btc_gold_ratio.json"
+CHART_PATH = HERE / "output" / "json" / "btc-gold" / "btc_gold.json"
 UA = "Mozilla/5.0 (compatible; dashboard-data/btc-gold)"
 MIN_DAYS = 100
 
@@ -67,6 +68,13 @@ def yahoo_gold() -> dict[str, float]:
     return out
 
 
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
 def main() -> int:
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     btc = okx_btc()
@@ -92,22 +100,41 @@ def main() -> int:
     if not any(row["date"].startswith(f"{year}-01") for row in days):
         print(f"missing January {year}", file=sys.stderr)
         return 1
+    updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {
         "code": 0,
         "msg": "success",
         "name": "btc_gold_ratio",
         "description": "Ounces of COMEX gold per bitcoin, from the OKX BTC-USDT UTC daily close and the Yahoo GC=F daily close.",
         "source": "okx-btc-usdt-1dutc+yahoo-gc-f",
-        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "updated_at": updated_at,
         "day_count": len(days),
         "days": days,
     }
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = OUT_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(OUT_PATH)
+    chart = {
+        "updated_at": updated_at,
+        "source": "okx-btc-usdt-1dutc+yahoo-gc-f",
+        "description": "BTC 与黄金的美元价格。不含盎司。",
+        "series": [
+            {
+                "label": "BTC",
+                "labelEn": "BTC",
+                "months": [{"month": row["date"], "usd": row["btc_usd"]} for row in days],
+            },
+            {
+                "label": "黄金",
+                "labelEn": "Gold",
+                "months": [{"month": row["date"], "usd": row["gold_usd"]} for row in days],
+            },
+        ],
+    }
+    write_json(OUT_PATH, payload)
+    write_json(CHART_PATH, chart)
     last = days[-1]
-    print(f"wrote {OUT_PATH} days={len(days)} latest={last['date']} ounces={last['ounces']:.2f}")
+    print(
+        f"wrote {OUT_PATH} days={len(days)} latest={last['date']} ounces={last['ounces']:.2f}"
+    )
+    print(f"wrote {CHART_PATH} points={len(days)} latest={last['date']}")
     return 0
 
 

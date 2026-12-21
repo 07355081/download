@@ -1,6 +1,6 @@
 # TradFi 交易所直连改造 —— 阶段一交接（本机执行结果）
 
-> 生成时间：2026-07-12　执行机器：`E:\Code`（Windows / PowerShell）
+> 生成时间：2026-07-12　执行机器：`D:\Code`（Windows / PowerShell）
 > 决策：**方案 c** —— tradfi 标的（Stocks / Commodities / Indices）**完全从 coinglass 下线**，
 > 改由**交易所直连独占**，落**独立目录** `public/json/tradfi-price/`。
 > 本文档由 download 本机侧 agent 产出，供 **VPS 侧 cursor（agent-vps）** 判断如何在权威 dashboard 仓
@@ -12,8 +12,8 @@
 
 | 项 | 现状 |
 |----|------|
-| 代码根 | `E:\Code\data-download`（**是** git 仓，origin=`github.com/07355081/download`，branch=main）、`E:\Code\data-dashboard`（**不是** git 仓，无 `.git`） |
-| 任务里写的 `C:\code\...` | 本机不存在，真实在 `E:\Code\...`（脚本已改为按同级目录自动定位） |
+| 代码根 | `D:\Code\data-download`（**是** git 仓，origin=`github.com/07355081/download`，branch=main）、`D:\Code\data-dashboard`（**不是** git 仓，无 `.git`） |
+| 任务里写的 `C:\code\...` | 本机不存在，真实在 `D:\Code\...`（脚本已改为按同级目录自动定位） |
 | docker | **未安装** → 本机无法 build/push 镜像 |
 | rsync / bash | **无**（有 ssh / scp / wsl） → 本机无法跑 `scripts/rsync-json-to-prod.sh` |
 | dashboard 本机构建 | `npm run build` 因**与 tradfi 无关的既存 TS 类型错**失败（详见 §5），tradfi 代码本身 webpack 编译通过、lint 无错 |
@@ -56,7 +56,7 @@
 - `copy_to_dashboard.py` 新增 `tradfi` 数据集：把 `tradfi/output/json/tradfi-price/*.json`
   **1:1 镜像**到 `<dashboard>/public/json/tradfi-price/`（**独立目录**，mirror-delete 只作用于该目录，**不碰 coinglass**）。
 - `DEFAULT_DEST` 改为按同级目录自动定位（`SCRIPT_DIR.parent/data-dashboard/public/json`），本机解析为
-  `E:\Code\data-dashboard\public\json`；找不到才回退旧硬编码。仍可 `--dest` 覆盖。
+  `D:\Code\data-dashboard\public\json`；找不到才回退旧硬编码。仍可 `--dest` 覆盖。
 - 用法：`python copy_to_dashboard.py --only tradfi`（或 `--only all`）。dry-run 已验证。
 
 ### Step 2 前置修复 —— socks 代理支持
@@ -70,7 +70,7 @@
 
 ## 2. 已完成（dashboard 侧，代码需应用到 `wublock123/data-dashboard`）
 
-本机 `E:\Code\data-dashboard` 非 git，无法从此推送。以下为**完整改动**，请 agent-vps 应用到权威仓后再
+本机 `D:\Code\data-dashboard` 非 git，无法从此推送。以下为**完整改动**，请 agent-vps 应用到权威仓后再
 `npm run build` + 出镜像。
 
 ### 2.1 `src/app/api/coinglass/futures/tradfi-volume-overview/route.ts` —— 整文件替换
@@ -693,7 +693,7 @@ sources={[
 ssh -i <你的VPS私钥> -D 1080 root@47.74.6.207
 
 # 终端 B：
-cd E:\Code\data-download
+cd D:\Code\data-download
 $env:ALL_PROXY = "socks5h://127.0.0.1:1080"   # 已加 PySocks 支持，socks5h 生效
 python tradfi\download.py --limit-per-exchange 3
 # 期望：10 家（含 Binance/Bybit）拿到真数据；JSON 含 time/volume_usd/sector
@@ -711,11 +711,11 @@ git add -A ; git commit -m "tradfi: exchange-direct 阶段一（备份）" ; git
 ### Step 4 —— 上传数据 + 出镜像
 ```powershell
 # 4.1 生成 dashboard 数据（本机可做，一旦 tradfi/output 有数据）
-cd E:\Code\data-download
+cd D:\Code\data-download
 python copy_to_dashboard.py            # 生成 public/json/tradfi-price（并 mirror-delete 掉 coinglass 里已清的 tradfi）
 
 # 4.2 同步到 VPS（本机需先装 rsync，或改用 scp/在 VPS 侧拉）
-#     现有 scripts/rsync-json-to-prod.sh 需把 SRC 改成 E:/Code/... 、key 改成本机 key
+#     现有 scripts/rsync-json-to-prod.sh 需把 SRC 改成 D:/Code/... 、key 改成本机 key
 bash scripts/rsync-json-to-prod.sh     # 同步 tradfi-price（及其余）到 VPS
 
 # 4.3 出镜像（在有 docker 的机器 / VPS，先在权威 dashboard 仓应用 §2 改动）
@@ -732,7 +732,7 @@ docker push crpi-fz0dnre7t4yztz62.cn-shanghai.personal.cr.aliyuncs.com/wushuo_do
 
 ## 5. 本机 dashboard 构建的既存问题（非 tradfi，供参考，本机未改）
 
-本机 `E:\Code\data-dashboard` `npm run build` 依次遇到（均**与 tradfi 无关**）：
+本机 `D:\Code\data-dashboard` `npm run build` 依次遇到（均**与 tradfi 无关**）：
 1. `@api/coinglass-api` 本地链接过期 → 本机已 `npm install` 修好（webpack 转为编译成功）。
 2. 既存 TS 类型错（按你的 `hand_off` 选择**未改**、已回滚我临时的探查性修改）：
    - `src/components/dashboard/AggregatedVolumePanel.tsx`：`Interval` 仅 `"1h"|"4h"|"1d"`，却比较 `=== "1w"`（2 处，line 64 / 129）。

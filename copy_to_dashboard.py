@@ -106,15 +106,17 @@ PROTOCOL_REVENUE_DAILY_ROOT = SCRIPT_DIR / "protocol-revenue-daily"
 PROTOCOL_REVENUE_MONTHLY_ROOT = SCRIPT_DIR / "protocol-revenue-monthly"
 PERP_VOLUME_ROOT = SCRIPT_DIR / "perp-volume"
 L2_TOKEN_MCAP_ROOT = SCRIPT_DIR / "l2-token-mcap"
+CRYPTO_INDICES_ROOT = SCRIPT_DIR / "crypto-indices"
 BTC_WEEKLY_MOVE_ROOT = SCRIPT_DIR / "btc-weekly-move"
 CB_PREMIUM_ROOT = SCRIPT_DIR / "cb-premium"
 
 # 目标默认取同级 data-dashboard（跨机器稳健：download 与 dashboard 同父目录），
 # 找不到再回退到旧的绝对路径。可用 --dest 覆盖。
 def _default_dest() -> Path:
-    sibling = SCRIPT_DIR.parent / "data-dashboard" / "public" / "json"
-    if sibling.parent.parent.is_dir():  # data-dashboard 存在
-        return sibling
+    # 本机看板放在 NTFS 的 D:\Code，E: 是 FAT32，装不了 node_modules。
+    for root in (Path(r"D:\Code\data-dashboard"), SCRIPT_DIR.parent / "data-dashboard"):
+        if root.is_dir():
+            return root / "public" / "json"
     return Path(r"C:\code\data-dashboard\public\json")
 
 
@@ -131,8 +133,8 @@ TAG_JSON_FILES: list[str] = [
     "base_asset_categories_summary.json",
 ]
 
-# hyperliquid/output/json → public/json/hyperliquid/ (仅镜像这几个固定 query 输出;
-# 名单须与 hyperliquid/download.py 的 QUERIES 保持一致)
+# hyperliquid/output/json → public/json/hyperliquid/
+# 含 Dune 小表、官方按币种文件，以及由按币种序列汇总的 hip3_by_market.json。
 HYPERLIQUID_JSON_FILES: list[str] = [
     "hip3_overview.json",
     "hip3_by_category.json",
@@ -179,6 +181,7 @@ ROBINHOOD_JSON_FILES: list[str] = [
 # gmgn/output/json → public/json/gmgn/（仅最新快照；history/ 留下载侧）
 GMGN_JSON_FILES: list[str] = [
     "meme_markets_24h.json",
+    "gmgn_boards.json",
 ]
 
 
@@ -251,17 +254,20 @@ def sync_json_dir(src_dir: Path, dst_dir: Path, force: bool, dry_run: bool) -> t
     copied = skipped = bytes_copied = removed = 0
     for name, src in src_files.items():
         dst = dst_dir / name
-        src_size = src.stat().st_size
-        if (not force) and dst.exists() and dst.stat().st_size == src_size:
-            skipped += 1
-            continue
+        src_stat = src.stat()
+        if (not force) and dst.exists():
+            dst_stat = dst.stat()
+            # 同字节数也可能只是时间戳或同位数金额变了。源文件更新更晚就覆盖。
+            if dst_stat.st_size == src_stat.st_size and dst_stat.st_mtime + 1 >= src_stat.st_mtime:
+                skipped += 1
+                continue
         if dry_run:
             copied += 1
-            bytes_copied += src_size
+            bytes_copied += src_stat.st_size
             continue
         atomic_copy(src, dst)
         copied += 1
-        bytes_copied += src_size
+        bytes_copied += src_stat.st_size
 
     if dst_dir.is_dir():
         if not dry_run:
@@ -298,17 +304,19 @@ def sync_named_json_files(
             continue
         present.add(name)
         dst = dst_dir / name
-        src_size = src.stat().st_size
-        if (not force) and dst.exists() and dst.stat().st_size == src_size:
-            skipped += 1
-            continue
+        src_stat = src.stat()
+        if (not force) and dst.exists():
+            dst_stat = dst.stat()
+            if dst_stat.st_size == src_stat.st_size and dst_stat.st_mtime + 1 >= src_stat.st_mtime:
+                skipped += 1
+                continue
         if dry_run:
             copied += 1
-            bytes_copied += src_size
+            bytes_copied += src_stat.st_size
             continue
         atomic_copy(src, dst)
         copied += 1
-        bytes_copied += src_size
+        bytes_copied += src_stat.st_size
 
     if dst_dir.is_dir():
         if not dry_run:
@@ -369,7 +377,7 @@ def main() -> None:
             "stablecoin-cards", "gsr-core3", "btc-gold", "defi-tvl", "web3-hacks", "dex-volume", "perp-dex-oi",
             "scroll-l2", "bitmine-eth", "robinhood-usde", "xrp-oi", "rh-chain-fees", "options-expiry", "arc-app-fees", "protocol-revenue-ytd", "token-buyback-supply",
             "protocol-revenue-daily", "protocol-revenue-monthly", "perp-volume", "alt-largecap",
-            "l2-token-mcap", "btc-weekly-move", "cb-premium",
+            "l2-token-mcap", "btc-weekly-move", "cb-premium", "crypto-indices",
         ),
         default="all",
         help="Choose dataset to copy (default: all)",
@@ -424,6 +432,7 @@ def main() -> None:
     copy_perp_volume = args.only in ("all", "perp-volume")
     copy_alt_largecap = args.only in ("all", "alt-largecap")
     copy_l2_token_mcap = args.only in ("all", "l2-token-mcap")
+    copy_crypto_indices = args.only in ("all", "crypto-indices")
     copy_btc_weekly_move = args.only in ("all", "btc-weekly-move")
     copy_cb_premium = args.only in ("all", "cb-premium")
 
@@ -995,24 +1004,31 @@ def main() -> None:
 
     if copy_uniswap_volume:
         src = UNISWAP_VOLUME_ROOT / "output" / "json" / "uniswap_version_volume.json"
-        dst = dest_root / "uniswap_version_volume.json"
-        if src.is_file():
-            src_size = src.stat().st_size
+        page_src = UNISWAP_VOLUME_ROOT / "output" / "json" / "uniswap_volume.json"
+        targets = [
+            (src, dest_root / "uniswap_version_volume.json"),
+            (src, dest_root / "uniswap-volume" / "uniswap_version_volume.json"),
+            (page_src, dest_root / "uniswap-volume" / "uniswap_volume.json"),
+        ]
+        for src_path, dst in targets:
+            if not src_path.is_file():
+                print(f"[uniswap-volume] missing source: {src_path}")
+                continue
+            src_size = src_path.stat().st_size
+            label = f"{dst.parent.name}/{dst.name}" if dst.parent != dest_root else dst.name
             if args.dry_run:
-                print(f"[uniswap-volume] uniswap_version_volume.json WOULD copy ({fmt_size(src_size)})")
+                print(f"[uniswap-volume] {label} WOULD copy ({fmt_size(src_size)})")
                 total_copied += 1
                 total_bytes += src_size
             elif args.force or (not dst.exists()) or dst.stat().st_size != src_size:
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                atomic_copy(src, dst)
+                atomic_copy(src_path, dst)
                 total_copied += 1
                 total_bytes += src_size
-                print(f"[uniswap-volume] uniswap_version_volume.json copied ({fmt_size(src_size)})")
+                print(f"[uniswap-volume] {label} copied ({fmt_size(src_size)})")
             else:
                 total_skipped += 1
-                print("[uniswap-volume] uniswap_version_volume.json skipped (same size)")
-        else:
-            print(f"[uniswap-volume] missing source: {src}")
+                print(f"[uniswap-volume] {label} skipped (same size)")
 
     if copy_uniswap_revenue:
         src = UNISWAP_REVENUE_ROOT / "output" / "json" / "uni_revenue_by_chain.json"
@@ -1135,6 +1151,31 @@ def main() -> None:
                 print("[alt-top50-since-btc-ath] alt_top50_btc_ath_latest.json skipped (same size)")
         else:
             print(f"[alt-top50-since-btc-ath] missing source: {src}")
+        series_src = ALT_TOP50_BTC_ATH_ROOT / "output" / "json" / "alt_top50_btc_ath_series.json"
+        series_dst = dest_root / "alt_top50_btc_ath_series.json"
+        if series_src.is_file():
+            src_stat = series_src.stat()
+            dst_stat = series_dst.stat() if series_dst.exists() else None
+            stale = (
+                dst_stat is None
+                or dst_stat.st_size != src_stat.st_size
+                or src_stat.st_mtime > dst_stat.st_mtime + 1
+            )
+            if args.dry_run:
+                print(f"[alt-top50-since-btc-ath] series WOULD copy ({fmt_size(src_stat.st_size)})")
+                total_copied += 1
+                total_bytes += src_stat.st_size
+            elif args.force or stale:
+                series_dst.parent.mkdir(parents=True, exist_ok=True)
+                atomic_copy(series_src, series_dst)
+                total_copied += 1
+                total_bytes += src_stat.st_size
+                print(f"[alt-top50-since-btc-ath] series copied ({fmt_size(src_stat.st_size)})")
+            else:
+                total_skipped += 1
+                print("[alt-top50-since-btc-ath] series skipped (same size)")
+        else:
+            print(f"[alt-top50-since-btc-ath] missing series: {series_src}")
         hist_src = ALT_TOP50_BTC_ATH_ROOT / "output" / "json" / "alt_top50_btc_ath_history"
         hist_dst = dest_root / "alt_top50_btc_ath_history"
         if hist_src.is_dir():
@@ -1214,6 +1255,25 @@ def main() -> None:
                 print("[btc-gold] btc_gold_ratio.json skipped (same size)")
         else:
             print(f"[btc-gold] missing source: {src}")
+        chart_src = BTC_GOLD_ROOT / "output" / "json" / "btc-gold" / "btc_gold.json"
+        chart_dst = dest_root / "btc-gold" / "btc_gold.json"
+        if chart_src.is_file():
+            src_size = chart_src.stat().st_size
+            if args.dry_run:
+                print(f"[btc-gold] btc_gold.json WOULD copy ({fmt_size(src_size)})")
+                total_copied += 1
+                total_bytes += src_size
+            elif args.force or (not chart_dst.exists()) or chart_dst.stat().st_size != src_size:
+                chart_dst.parent.mkdir(parents=True, exist_ok=True)
+                atomic_copy(chart_src, chart_dst)
+                total_copied += 1
+                total_bytes += src_size
+                print(f"[btc-gold] btc_gold.json copied ({fmt_size(src_size)})")
+            else:
+                total_skipped += 1
+                print("[btc-gold] btc_gold.json skipped (same size)")
+        else:
+            print(f"[btc-gold] missing source: {chart_src}")
 
     if copy_defi_tvl:
         src = DEFI_TVL_ROOT / "output" / "json" / "defi_tvl.json"
@@ -1608,6 +1668,44 @@ def main() -> None:
                 print("[l2-token-mcap] l2_token_mcap.json skipped (same size)")
         else:
             print(f"[l2-token-mcap] missing source: {src}")
+
+    if copy_crypto_indices:
+        src = CRYPTO_INDICES_ROOT / "output" / "json" / "history.json"
+        dst = dest_root / "crypto-indices" / "history.json"
+        if src.is_file():
+            src_size = src.stat().st_size
+            if args.dry_run:
+                print(f"[crypto-indices] history.json WOULD copy ({fmt_size(src_size)})")
+                total_copied += 1
+                total_bytes += src_size
+            elif args.force or (not dst.exists()) or dst.stat().st_size != src_size:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                atomic_copy(src, dst)
+                total_copied += 1
+                total_bytes += src_size
+                print(f"[crypto-indices] history.json copied ({fmt_size(src_size)})")
+            else:
+                total_skipped += 1
+                print("[crypto-indices] history.json skipped (same size)")
+        else:
+            print(f"[crypto-indices] missing source: {src}")
+        small_src = CRYPTO_INDICES_ROOT / "output" / "json" / "small.json"
+        small_dst = dest_root / "crypto-indices" / "small.json"
+        if small_src.is_file():
+            src_size = small_src.stat().st_size
+            if args.dry_run:
+                print(f"[crypto-indices] small.json WOULD copy ({fmt_size(src_size)})")
+                total_copied += 1
+                total_bytes += src_size
+            elif args.force or (not small_dst.exists()) or small_dst.stat().st_size != src_size:
+                small_dst.parent.mkdir(parents=True, exist_ok=True)
+                atomic_copy(small_src, small_dst)
+                total_copied += 1
+                total_bytes += src_size
+                print(f"[crypto-indices] small.json copied ({fmt_size(src_size)})")
+            else:
+                total_skipped += 1
+                print("[crypto-indices] small.json skipped (same size)")
 
     if copy_btc_weekly_move:
         src = BTC_WEEKLY_MOVE_ROOT / "output" / "json" / "btc_weekly_move.json"

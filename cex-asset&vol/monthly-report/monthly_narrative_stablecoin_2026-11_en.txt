@@ -1,0 +1,9 @@
+November 2026 Stablecoin Market Cap Report: $280.46 Billion at Month-End, Down 6.2%, USDS/DAI Down 72.2%
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/stablecoin-marketcap
+
+As of November 30, 2026, the aggregate stablecoin market cap was about $280.46 billion, down about 6.2%, or roughly $18.4 billion, from $298.87 billion on October 31.
+
+By coin, USDT was about $173.48 billion (−3.6%, about 61.9% share) and USDC about $69.37 billion (−3.5%, about 24.7% share). USDS/DAI fell from about $11.18 billion to about $3.11 billion, down about 72.2%, or roughly $8.1 billion, equal to about 44% of the month’s decline in the total. USD1 was about $2.52 billion (−35.3%) and PYUSD about $2.29 billion (−19.3%). USDE was about $4.92 billion (+8.9%) and RLUSD about $2.81 billion (+16.1%).
+
+By chain, Ethereum held about $128.19 billion (−9.5%, about 45.7% share), Tron about $92.62 billion (−1.3%, about 33.0% share), BNB Chain about $13.75 billion (−3.6%), and Solana about $12.80 billion (−17.0%). Hyperliquid L1 was about $5.92 billion (−13.0%).

@@ -320,6 +320,12 @@ def _merge_same_day_rows(rows: List[Dict]) -> Dict:
     if originals:
         best["date_original"] = originals[0]
 
+    for row in rows:
+        source = str(row.get("source_url") or "").strip()
+        if source.startswith("http://") or source.startswith("https://"):
+            best["source_url"] = source
+            break
+
     return best
 
 
@@ -547,6 +553,13 @@ class RootDataScraper:
                 valuation_str = cols[3].text.strip()
                 date_str = cols[4].text.strip()
                 
+                source_url = ""
+                if len(cols) > 5:
+                    source_link = cols[5].find("a")
+                    href = source_link.get("href", "").strip() if source_link else ""
+                    if href.startswith("http://") or href.startswith("https://"):
+                        source_url = href
+
                 # 提取投资者
                 investors_cell = cols[6] if len(cols) > 6 else None
                 investors = []
@@ -578,7 +591,8 @@ class RootDataScraper:
                     'date': parsed_date,
                     'date_original': date_str,
                     'investors': investors,
-                    'investor_count': len(investors)
+                    'investor_count': len(investors),
+                    'source_url': source_url,
                 }
                 
                 records.append(record)

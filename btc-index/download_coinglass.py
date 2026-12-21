@@ -44,6 +44,7 @@ ENDPOINTS: list[tuple[str, str, str]] = [
     ("bitcoin-long-term-holder-supply", "/api/index/bitcoin-long-term-holder-supply", "series"),
     ("bitcoin-rhodl-ratio", "/api/index/bitcoin-rhodl-ratio", "series"),
     ("bitcoin-net-unrealized-profit-loss", "/api/index/bitcoin-net-unrealized-profit-loss", "series"),
+    ("bitcoin-reserve-risk", "/api/index/bitcoin-reserve-risk", "series"),
     ("bitcoin-macro-oscillator", "/api/index/bitcoin-macro-oscillator", "series"),
     ("bitcoin-profitable-days", "/api/index/bitcoin/profitable-days", "series"),
     ("bitcoin-vs-global-m2-growth", "/api/index/bitcoin-vs-global-m2-growth", "series"),

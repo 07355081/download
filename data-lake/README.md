@@ -6,7 +6,7 @@ VPS 下载 → parquet → outbox → 本机 rsync 拉取 → DuckDB 只读视�
 ## 端到端链路
 
 ```
-VPS (root@47.74.6.207)                          本机 (E:\)
+VPS (root@47.74.6.207)                          本机 (D:\)
 ──────────────────────                          ──────────
 crontab 0 9 * * * (CST)
   run_tradfi_daily.sh
@@ -18,12 +18,12 @@ crontab 0 9 * * * (CST)
                                     Windows 计划任务「DataLake Pull Outbox」每 30 分钟
                                       pull_outbox.sh
                                         rsync --remove-source-files
-                                        VPS:/root/outbox/  →  E:\data-lake\
+                                        VPS:/root/outbox/  →  D:\data-lake\
                                         (排除 .staging/，拉完清 VPS 空目录)
 
                                     Windows 计划任务「DataLake Coverage Check」每天 10:30
                                       check_lake_coverage.py
-                                        DuckDB 读 E:\data-lake\tradfi-*/**/*.parquet
+                                        DuckDB 读 D:\data-lake\tradfi-*/**/*.parquet
                                         → 覆盖率/时效性 → 日志 + 退出码
 
                                     量化代码
@@ -34,7 +34,7 @@ crontab 0 9 * * * (CST)
 
 | 文件 | 作用 | 部署位置 |
 |------|------|----------|
-| `pull_outbox.sh` | 本机拉取脚本（真源） | 由 Windows 计划任务直接执行 `E:\Code\...\pull_outbox.sh`，无需再复制 |
+| `pull_outbox.sh` | 本机拉取脚本（真源） | 由 Windows 计划任务直接执行 `D:\Code\...\pull_outbox.sh`，无需再复制 |
 | `check_lake_coverage.py` | 每日覆盖率/时效性检查（真源） | 同上，计划任务直接执行仓库路径 |
 | `register_pull_task.ps1` | 注册/更新「DataLake Pull Outbox」计划任务 | 改完 `pull_outbox.sh` 逻辑或调度后手动跑一次 |
 | `register_coverage_task.ps1` | 注册/更新「DataLake Coverage Check」计划任务 | 同上 |
@@ -43,7 +43,7 @@ crontab 0 9 * * * (CST)
 
 ## 运行时状态（不入 git）
 
-`E:\data-pipeline\`：
+`D:\data-pipeline\`：
 
 - `.pull.lock` —— flock 并发锁
 - `logs\pull_YYYYMMDD.log` —— 每日拉取日志
@@ -57,15 +57,15 @@ schtasks /run /tn "\DataLake Pull Outbox"
 
 # 立刻跑一次覆盖率检查（也可直接跑脚本看 stdout）
 schtasks /run /tn "\DataLake Coverage Check"
-wsl -d Ubuntu -u root python3 /mnt/e/Code/data-download/data-lake/check_lake_coverage.py
+wsl -d Ubuntu -u root python3 /mnt/d/Code/data-download/data-lake/check_lake_coverage.py
 
 # 看两个任务最近一次是否成功（0=成功）
 schtasks /query /tn "\DataLake Pull Outbox" /fo LIST /v
 schtasks /query /tn "\DataLake Coverage Check" /fo LIST /v
 
 # 看今天的日志
-type E:\data-pipeline\logs\pull_20260714.log
-type E:\data-pipeline\logs\coverage_20260714.log
+type D:\data-pipeline\logs\pull_20260714.log
+type D:\data-pipeline\logs\coverage_20260714.log
 ```
 
 ## outbox 契约（新增 VPS 下载模块时必须遵守）

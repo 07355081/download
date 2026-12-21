@@ -49,8 +49,8 @@ LARK_MARK_DAILY = "【实时日常报告】"
 LARK_MARK_THRESHOLD = "【历史阈值警报】"
 DASHBOARD_URL = "https://data.wublock123.com/dashboard/lark-feeds/web3-hacks"
 
-DEFAULT_MOM_PCT = 100.0  # 月损失环比 |%|
-DEFAULT_SINGLE_USD = 100_000_000.0  # 单笔最大 ≥ 1 亿美元
+DEFAULT_MOM_PCT = 40.0  # 月损失环比 |%|
+DEFAULT_SINGLE_USD = 30_000_000.0  # 单笔最大 ≥ 3000 万美元
 HISTORY_SCAN_MONTHS = 24
 DEFAULT_HISTORY_LIMIT = 4
 

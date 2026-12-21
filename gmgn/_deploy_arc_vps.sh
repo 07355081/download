@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-GM=/mnt/e/Code/data-download/gmgn
-DD=/mnt/e/Code/data-download
+GM=/mnt/d/Code/data-download/gmgn
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=15 "$HOST" \
   'mkdir -p /root/data-download/gmgn/output/json'

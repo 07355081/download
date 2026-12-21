@@ -4,7 +4,7 @@
 
 只发最新过线事件，不回扫历史：
 - SPCXUSDT 24h 成交进入币安 U 本位前 3 →【历史阈值警报】
-- 最近一个已收盘 UTC 日成交较前一日 ≥ 阈值（默认 +200%）→【历史阈值警报】
+- 最近一个已收盘 UTC 日成交较前一日 ≥ 阈值（默认 +80%）→【历史阈值警报】
 同一条件同一天只发一次。正文新闻体，可直接发稿。
 
 用法：
@@ -43,7 +43,7 @@ ENV_CANDIDATES = [
 PAGE = "https://data.wublock123.com/dashboard/tradfi"
 JSON_PAGE = "https://data.wublock123.com/dashboard/tradfi"
 LARK_THRESHOLD = "【历史阈值警报】"
-DEFAULT_DOD_PCT = 200.0
+DEFAULT_DOD_PCT = 80.0
 RANK_LINE = 3
 TZ_CN = timezone(timedelta(hours=8))
 

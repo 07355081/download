@@ -16,6 +16,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 JSON_DIR = HERE / "output" / "json"
 OUT_PATH = JSON_DIR / "uniswap_version_volume.json"
+PAGE_PATH = JSON_DIR / "uniswap_volume.json"
+PAGE_SERIES = (
+    ("v2", "Uniswap v2", "Uniswap v2"),
+    ("v3", "Uniswap v3", "Uniswap v3"),
+    ("v4", "Uniswap v4", "Uniswap v4"),
+)
 
 SLUGS = (
     ("v2", "uniswap-v2"),
@@ -161,6 +167,29 @@ def build(series: dict[str, dict[str, float]]) -> dict:
     }
 
 
+def page_document(payload: dict) -> dict:
+    """专题页读 uniswap_volume.json 的 series[].months，不读根目录那份 daily。"""
+    daily = payload.get("daily") if isinstance(payload.get("daily"), list) else []
+    series = []
+    for key, label, label_en in PAGE_SERIES:
+        months = []
+        for row in daily:
+            if not isinstance(row, dict) or not row.get("date"):
+                continue
+            value = row.get(key)
+            if not isinstance(value, (int, float)):
+                continue
+            months.append({"month": row["date"], "usd": value})
+        series.append({"label": label, "labelEn": label_en, "months": months})
+    return {
+        "updated_at": payload.get("updated_at") or now_iso(),
+        "source": "defillama",
+        "description": "Uniswap v2/v3/v4 daily volume from DefiLlama.",
+        "rolling_30d": payload.get("rolling_30d") or {},
+        "series": series,
+    }
+
+
 def main() -> int:
     series: dict[str, dict[str, float]] = {}
     for key, slug in SLUGS:
@@ -181,6 +210,10 @@ def main() -> int:
     tmp = OUT_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(OUT_PATH)
+    page = page_document(payload)
+    page_tmp = PAGE_PATH.with_suffix(".json.tmp")
+    page_tmp.write_text(json.dumps(page, ensure_ascii=False) + "\n", encoding="utf-8")
+    page_tmp.replace(PAGE_PATH)
     latest = payload["rolling_30d"]
     print(
         f"wrote {OUT_PATH} daily={len(payload['daily'])} "

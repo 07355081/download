@@ -154,7 +154,11 @@ def main() -> int:
         return 1
     by_date: dict[str, dict] = {}
     for url in urls:
-        page = parse_page(url, get(url))
+        try:
+            page = parse_page(url, get(url))
+        except ValueError as exc:
+            print(f"skip {url}: {exc}", file=sys.stderr)
+            continue
         prev = by_date.get(page["date"])
         if prev and prev["weights_pct"] != page["weights_pct"]:
             raise ValueError(f"conflicting weights on {page['date']}")

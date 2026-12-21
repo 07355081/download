@@ -61,6 +61,8 @@ flock -w 3600 9 || {
     echo "[$(ts)] 3/4 镜像 json → dashboard ..."
     $VENV copy_to_dashboard.py --dest /root/dashboard/public/json --only treasuries \
       || echo "[$(ts)]   [WARN] copy_to_dashboard 失败"
+    $VENV to_parquet_misc.py --modules crypto-treasuries \
+      || echo "[$(ts)]   [WARN] treasuries parquet 失败"
 
     # 顺手刷 manifest, 否则新鲜度要等到周一 07:15 的 tradfi 管道才更新,
     # 新鲜度告警在周日当天会仍按旧 last_day 判定。

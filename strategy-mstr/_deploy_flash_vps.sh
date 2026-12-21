@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-MOD=/mnt/e/Code/data-download/strategy-mstr
-DD=/mnt/e/Code/data-download
+MOD=/mnt/d/Code/data-download/strategy-mstr
+DD=/mnt/d/Code/data-download
 
 scp -i "$KEY" -o IdentitiesOnly=yes \
   "$MOD/flash.py" \

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
-OUT=/mnt/e/Code/data-download/wallet-watch/_yzi_tos.txt
+OUT=/mnt/d/Code/data-download/wallet-watch/_yzi_tos.txt
 ssh -o ConnectTimeout=25 -o IdentitiesOnly=yes -i "$KEY" root@47.74.6.207 bash >"$OUT" 2>&1 <<'EOF'
 cd /root/data-download
 set -a

@@ -1,0 +1,12 @@
+November 2026 Exchange Derivatives Volume Report: total $3.76 trillion, MoM decreased 4.3%, futures/spot ratio 7.06x
+Statistics compiled by the WuBlockchain team: https://data.wublockchain.xyz/dashboard/exchange_volume
+
+In November 2026, derivatives trading volume across major exchanges totaled about $3.76 trillion, decreased approximately 4.3% from $3.93 trillion in October 2026. The sample covers 12 exchanges, of which 3 rose and 9 fell month over month.
+
+By notional volume, the top three were Binance $1.88 trillion (49.9% share), OKX $637.5 billion (17.0% share), Bybit $313.7 billion (8.3% share). On concentration, the largest venue held about 49.9%, while the top three combined for about 75.2%.
+
+The three strongest MoM performers were Hyperliquid $300.8 billion (+19.7%), Binance $1.88 trillion (+4.6%), Kraken $24.0 billion (+0.7%); the three largest declines were Deribit $64.0 billion (-66.7%), Bitget $170.0 billion (-20.1%), Bybit $313.7 billion (-17.8%).
+
+The futures-to-spot volume ratio was 7.06x in November 2026, increased approximately 11.9% from 6.30x in October 2026.
+
+Note: The data may involve significant wash-trading or bot activity. Figures have been preprocessed, including outlier removal, calibration, and standardization.

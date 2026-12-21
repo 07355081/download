@@ -1,0 +1,10 @@
+November 2026 DEX and Hyperliquid Volume Report: Spot DEX Down 6.2% as Ethereum Passes Solana; Hyperliquid Perp Share Rises to 41.2%
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/lark-feeds/dex-volume
+https://data.wublock123.com/dashboard/hyperliquid
+
+In November 2026, global DEX spot volume was about $242.5 billion, down about 6.2% from about $258.4 billion in October. By chain, the top three were Ethereum about $48.2 billion (19.9% share, +10.9%), Solana about $44.1 billion (18.2% share, −29.4%), and Base about $32.2 billion (13.3% share, +5.8%). The top three combined for about 51.3%. Solana led Ethereum in October; Ethereum moved to first place in November.
+
+Elsewhere, BNB Chain was about $27.0 billion (−6.1%), Robinhood Chain about $17.2 billion (−33.1%), Hyperliquid L1 spot about $8.5 billion (+19.3%), and Arbitrum about $5.6 billion (+9.4%).
+
+In the same month, decentralized perpetual volume was about $737.7 billion, up about 11.8% from about $659.8 billion in October. Hyperliquid was about $303.6 billion, up about 20.7%, and its share rose from 38.1% to 41.2%. HIP-3 volume on the dashboard was about $122.3 billion, up about 58.2%; open interest at the end of November was about $3.28 billion, little changed from the end of October. HIP-3 is a separate series and is not added into the perpetual total above.

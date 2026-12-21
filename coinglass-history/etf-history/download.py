@@ -1,5 +1,10 @@
 """Download Coinglass /api/etf/{market}/history (per-ticker historical data).
 
+/history 对不少 ticker 会停在某一天（ARKB 停在 2026-10-06，FBTC 停在
+2026-06-17），但 /price/history 的收盘价仍每天更新，且在停更日与
+market_price 一致。停更日之后只补收盘价，不补净值、持仓和净资产：
+那些字段这个端点没有，不能用收盘价冒充。
+
 Endpoint:  GET /api/etf/{market}/history?ticker=&range=all
 Markets:   bitcoin, ethereum, solana, xrp
 Tickers:   loaded from ../etf-list/cache/<market>.json — needs etf-list to run first.
@@ -25,7 +30,9 @@ import argparse
 import json
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import _common as C  # noqa: E402
@@ -78,6 +85,197 @@ CACHE_DIR = HERE / "cache"
 OUTPUT_DIR = HERE / "output"
 STATUS_CSV = OUTPUT_DIR / "_run_status.csv"
 LIST_CACHE_DIR = HERE.parent / "etf-list" / "cache"
+
+
+NY = ZoneInfo("America/New_York")
+
+
+def _as_float(value) -> float | None:
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number <= 0:
+        return None
+    return number
+
+
+def _session_midnight(ms: int) -> int:
+    """Label the bar by its New York trading date, stored as that date's UTC midnight.
+
+    Winter bars are often stamped 04:00 UTC, which is still the previous evening
+    in New York. Using the UTC date puts those closes on the next day and the
+    join no longer matches the history file.
+    """
+    dt = datetime.fromtimestamp(ms / 1000, NY)
+    midnight = datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc)
+    return int(midnight.timestamp() * 1000)
+
+
+def _drop_price_only(cached: dict) -> dict:
+    kept = {}
+    for ts, row in cached.items():
+        if "coinglass-price-history" in str(row.get("extra_json") or ""):
+            continue
+        kept[ts] = row
+    return kept
+
+
+def _last_complete_session(now: datetime | None = None):
+    """价格接口会给当天未收盘的 K 线。美东 16:30 之前不把当天写进去。"""
+    now = now or datetime.now(NY)
+    closed = now.hour > 16 or (now.hour == 16 and now.minute >= 30)
+    return now.date() if closed else now.date() - timedelta(days=1)
+
+
+def _extra_name(row: dict) -> str:
+    raw = row.get("extra_json") or ""
+    if not raw:
+        return ""
+    try:
+        extra = json.loads(raw)
+    except json.JSONDecodeError:
+        return ""
+    if isinstance(extra, dict):
+        return str(extra.get("name") or "")
+    return ""
+
+
+DAY_MS = 86400 * 1000
+
+
+def _align_price_days(cached: dict, emax: int, by_day: dict[int, float]) -> dict[int, float] | None:
+    """Put price/history onto the same dates and share scale as /history.
+
+    BITB's price bars are labeled one day late. BITO's closes are exactly
+    double the history market price. Recent overlaps decide; older splits
+    (ARKB before 2025-11) are left alone.
+    """
+    recent: list[tuple[int, float]] = []
+    for ts in sorted(cached.keys(), reverse=True):
+        if emax - ts > 120 * DAY_MS:
+            break
+        close = _as_float(cached[ts].get("close"))
+        if close is None:
+            continue
+        recent.append((ts, close))
+        if len(recent) >= 12:
+            break
+    if len(recent) < 4:
+        # 像 BITS 这样一年只有几笔净值，最近一笔对得上就接。
+        if recent and recent[0][0] in by_day:
+            ts, close = recent[0]
+            if abs(by_day[ts] - close) / close <= 0.005:
+                return by_day
+        return None
+
+    def hits(offset_days: int, scale: float) -> int:
+        matched = 0
+        for ts, close in recent:
+            price = by_day.get(ts + offset_days * DAY_MS)
+            if price is None:
+                continue
+            if abs(price * scale - close) / close <= 0.005:
+                matched += 1
+        return matched
+
+    same = hits(0, 1.0)
+    lagged = hits(1, 1.0)
+    if same >= 4 and same >= lagged:
+        return by_day
+    if lagged >= 4 and lagged > same:
+        return {ts - DAY_MS: price for ts, price in by_day.items()}
+
+    ratios = [by_day[ts] / close for ts, close in recent if ts in by_day]
+    if len(ratios) >= 4:
+        median = sorted(ratios)[len(ratios) // 2]
+        for scale, target in ((0.5, 2.0), (2.0, 0.5)):
+            if abs(median - target) / target <= 0.01 and hits(0, scale) >= 4:
+                return {ts: price * scale for ts, price in by_day.items()}
+    return None
+
+
+def fill_price_tails(
+    tuples: list[tuple[str, str]],
+    *,
+    api_key: str,
+    retries: int,
+    sleep_s: float,
+) -> int:
+    """Append market closes after /history stopped. Returns the number of failures."""
+    failures = 0
+    last_session = _last_complete_session()
+    print(
+        f"price-tail  /api/etf/bitcoin/price/history  "
+        f"through {last_session.isoformat()}  tickers={len(tuples)}"
+    )
+    for idx, (market, ticker) in enumerate(tuples, 1):
+        if market != "bitcoin":
+            continue
+        cf = CACHE_DIR / f"{C.safe_filename(market, ticker)}.csv"
+        cached = _drop_price_only(C.read_ohlc_cache(cf))
+        emax = C.latest_ohlc_ts_ms(cached)
+        if not cached or emax is None:
+            print(f"[price {idx:04d}] {ticker}  no history cache, skip")
+            continue
+        status, payload = C.fetch_etf_endpoint(
+            market, "price/history", {"ticker": ticker, "range": "all"},
+            api_key=api_key, retries=retries,
+        )
+        if status != 200 or not isinstance(payload, dict) or str(payload.get("code")) != "0":
+            failures += 1
+            print(f"[price {idx:04d}] {ticker}  FAIL status={status}")
+            time.sleep(sleep_s)
+            continue
+        bars = payload.get("data") or []
+        by_day: dict[int, float] = {}
+        for bar in bars:
+            if not isinstance(bar, dict):
+                continue
+            try:
+                ts = int(bar.get("time"))
+            except (TypeError, ValueError):
+                continue
+            close = _as_float(bar.get("close"))
+            if close is None:
+                continue
+            by_day[_session_midnight(ts)] = close
+
+        aligned = _align_price_days(cached, emax, by_day)
+        if aligned is None:
+            print(f"[price {idx:04d}] {ticker}  join mismatch, skip")
+            time.sleep(sleep_s)
+            continue
+        by_day = aligned
+
+        cutoff = int(datetime(last_session.year, last_session.month, last_session.day, tzinfo=timezone.utc).timestamp() * 1000)
+        name = _extra_name(cached[emax])
+        extra = {"ticker": ticker, "market_price_source": "coinglass-price-history"}
+        if name:
+            extra["name"] = name
+        new_rows: list[dict] = []
+        for ts in sorted(by_day):
+            if ts <= emax or ts > cutoff:
+                continue
+            new_rows.append({
+                "time_ms": ts,
+                "close": by_day[ts],
+                "extra_json": json.dumps(extra, ensure_ascii=False, separators=(",", ":")),
+            })
+        if not new_rows:
+            print(f"[price {idx:04d}] {ticker}  already through {C.ts_to_date(emax)}")
+            time.sleep(sleep_s)
+            continue
+        merged, added = C.merge_ohlc_rows(cached, new_rows, 0, emax)
+        C.write_ohlc_cache(cf, merged)
+        print(
+            f"[price {idx:04d}] {ticker}  +{added} closes  "
+            f"{C.ts_to_date(emax)} -> {C.ts_to_date(max(r['time_ms'] for r in new_rows))}"
+        )
+        time.sleep(sleep_s)
+    return failures
 
 
 def list_tickers(market: str) -> list[str]:
@@ -183,9 +381,11 @@ def main():
         time.sleep(args.sleep)
 
     C.write_status_csv(STATUS_CSV, status_rows)
-    print(f"\nDONE.  fetched={new_n}  skipped_fresh={skipped}  failed={failures}")
+    price_failures = fill_price_tails(tuples, api_key=api_key, retries=args.retry, sleep_s=args.sleep)
+    print(f"\nDONE.  fetched={new_n}  skipped_fresh={skipped}  failed={failures}  price_failed={price_failures}")
     print(f"       status -> {STATUS_CSV}\n       cache  -> {CACHE_DIR}")
-    if failures: sys.exit(2)
+    if failures or price_failures:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

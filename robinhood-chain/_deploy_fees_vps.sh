@@ -2,8 +2,8 @@
 set -euo pipefail
 KEY=/root/.ssh/data-dashboard-prod
 HOST=root@47.74.6.207
-RH=/mnt/e/Code/data-download/robinhood-chain
-DD=/mnt/e/Code/data-download
+RH=/mnt/d/Code/data-download/robinhood-chain
+DD=/mnt/d/Code/data-download
 
 ssh -i "$KEY" -o IdentitiesOnly=yes "$HOST" 'mkdir -p /root/data-download/robinhood-chain/output/json'
 scp -i "$KEY" -o IdentitiesOnly=yes \

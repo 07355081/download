@@ -2,7 +2,7 @@
 # 定时从 VPS outbox 拉取 parquet 分块到本机 data-lake（拉走即删 VPS 源）。
 #
 # 本文件是版本控制的源头；实际由 Windows 计划任务「DataLake Pull Outbox」调用：
-#   wsl.exe -d Ubuntu -u root -- bash /mnt/e/Code/data-download/data-lake/pull_outbox.sh
+#   wsl.exe -d Ubuntu -u root -- bash /mnt/d/Code/data-download/data-lake/pull_outbox.sh
 # 每 30 分钟一次，见同目录 register_pull_task.ps1（重跑该脚本即可重新注册/更新任务）。
 #
 # 契约（与 VPS 侧 tradfi/to_parquet.py 对应，见 data-lake/vps/to_parquet.py 镜像件）：
@@ -11,13 +11,13 @@
 #
 # 特性：flock 并发锁 / 每日日志 / rsync 失败退避重试 / 拉后清 VPS 空目录。
 #
-# 运行时状态（锁文件、日志）故意放在 /mnt/e/data-pipeline（仓库外），避免日志把 git 仓库撑大。
+# 运行时状态（锁文件、日志）故意放在 /mnt/d/data-pipeline（仓库外），避免日志把 git 仓库撑大。
 set -uo pipefail
 
 VPS=root@47.74.6.207
 SRC=/root/outbox/
-DST=/mnt/e/data-lake/
-RUNTIME_DIR=/mnt/e/data-pipeline
+DST=/mnt/d/data-lake/
+RUNTIME_DIR=/mnt/d/data-pipeline
 LOCK="$RUNTIME_DIR/.pull.lock"
 LOGDIR="$RUNTIME_DIR/logs"
 MAX_TRIES=5

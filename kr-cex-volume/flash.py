@@ -3,7 +3,7 @@
 
 只有上一采样日存在时才发。第一天只攒数，不发。只发最新采样，不回扫历史。
 - 日常：【实时日常报告】+ 可发稿新闻正文
-- 阈值：【历史阈值警报】任一交易所 |涨幅| ≥ 100%（首行标记；正文仍是新闻体）
+- 阈值：【历史阈值警报】任一交易所 |涨幅| ≥ 40%（首行标记；正文仍是新闻体）
 
 不回扫外电里已经过去的涨幅。CoinGecko 接口没有那段历史。
 
@@ -45,7 +45,7 @@ LARK_MARK_DAILY = "【实时日常报告】"
 LARK_MARK_THRESHOLD = "【历史阈值警报】"
 PAGE = "https://data.wublock123.com/dashboard/exchange_volume"
 JSON_URL = "https://data.wublock123.com/dashboard/exchange_volume"
-DEFAULT_DOD_PCT = 100.0
+DEFAULT_DOD_PCT = 40.0
 NAMES = (("upbit", "Upbit"), ("bithumb", "Bithumb"))
 
 

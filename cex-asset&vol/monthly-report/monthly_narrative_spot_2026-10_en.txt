@@ -1,0 +1,10 @@
+October 2026 Exchange Spot Volume Report: total $623.6 billion, MoM decreased 9.3%
+Statistics compiled by the WuBlockchain team: https://data.wublockchain.xyz/dashboard/exchange_volume
+
+In October 2026, spot trading volume across major exchanges totaled about $623.6 billion, decreased approximately 9.3% from $687.7 billion in September 2026. The sample covers 14 exchanges, of which 5 rose and 9 fell month over month.
+
+By notional volume, the top three were Binance $279.2 billion (44.8% share), OKX $61.9 billion (9.9% share), Bybit $50.9 billion (8.2% share). On concentration, the largest venue held about 44.8%, while the top three combined for about 62.9%.
+
+The three strongest MoM performers were HTX $16.7 billion (+15.5%), Crypto.com $9.4 billion (+9.7%), Bitget $21.5 billion (+5.9%); the three largest declines were Uniswap $13.3 billion (-47.6%), Bitfinex $9.3 billion (-32.6%), Coinbase $48.5 billion (-23.4%).
+
+Note: The data may involve significant wash-trading or bot activity. Figures have been preprocessed, including outlier removal, calibration, and standardization.

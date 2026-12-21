@@ -1,5 +1,6 @@
 #!/bin/bash
-# OKX spot break + CoinGlass global liquidations → Lark.
+# OKX spot breaks and CoinGlass 24h liquidations → Lark.
+# Liquidation snapshot is shown on /dashboard/futures, not its own page.
 # Suggested crontab (every 5 minutes):
 # */5 * * * * /usr/local/bin/safe-run /root/data-download/spot-break-liq/run_monitor.sh
 set -euo pipefail

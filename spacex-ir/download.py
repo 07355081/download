@@ -304,6 +304,45 @@ def parse_highlights(text: str) -> dict[str, Any]:
     if digital is not None and unreal_m:
         digital["unrealized_loss_m"] = float(unreal_m.group(1).replace(",", ""))
 
+    def triple_floats(pattern: str) -> tuple[float, float, float] | None:
+        found = re.search(pattern, text, re.I)
+        if not found:
+            return None
+        try:
+            return tuple(float(x.replace(",", "")) for x in found.groups())  # type: ignore[return-value]
+        except ValueError:
+            return None
+
+    subscribers = triple_floats(
+        r"Starlink consumer subscribers \(# in millions, as of period\s+end\)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)"
+    )
+    arpu = triple_floats(
+        r"Starlink consumer ARPU \(\$ per month\)\s+\$?([\d.]+)\s+\$?([\d.]+)\s+\$?([\d.]+)"
+    )
+    customer_launches = triple_floats(r"Customer launches \(#\)\s+(\d+)\s+(\d+)\s+(\d+)")
+    internal_launches = triple_floats(r"Internal launches \(#\)\s+(\d+)\s+(\d+)\s+(\d+)")
+    if launches is not None:
+        if customer_launches:
+            launches["customer"] = int(customer_launches[0])
+            launches["customer_prior_quarter"] = int(customer_launches[1])
+            launches["customer_prior_year"] = int(customer_launches[2])
+        if internal_launches:
+            launches["internal"] = int(internal_launches[0])
+            launches["internal_prior_quarter"] = int(internal_launches[1])
+            launches["internal_prior_year"] = int(internal_launches[2])
+
+    cash_m = re.search(
+        r"Cash and cash equivalents\s+\.+\s+\$\s*([\d,]+)\s+\$\s*([\d,]+)",
+        text,
+        re.I,
+    )
+    cash = None
+    if cash_m:
+        cash = {
+            "current_m": float(cash_m.group(1).replace(",", "")),
+            "prior_m": float(cash_m.group(2).replace(",", "")),
+        }
+
     def pack(triple: tuple[float, float, float]) -> dict[str, float | None]:
         cur, pq, py = triple
         return {
@@ -321,6 +360,63 @@ def parse_highlights(text: str) -> dict[str, Any]:
         "net_income_m": ni,
         "launches": launches,
         "digital_assets": digital,
+        "starlink_consumer_subscribers_m": (
+            {
+                "current": subscribers[0],
+                "prior_quarter": subscribers[1],
+                "prior_year": subscribers[2],
+            }
+            if subscribers
+            else None
+        ),
+        "starlink_consumer_arpu_usd": (
+            {
+                "current": arpu[0],
+                "prior_quarter": arpu[1],
+                "prior_year": arpu[2],
+            }
+            if arpu
+            else None
+        ),
+        "cash_and_equivalents_m": cash,
+    }
+
+
+def fetch_equity() -> dict[str, Any] | None:
+    """纳斯达克 SPCX 正股最近一笔行情。失败时不挡住财报解析。"""
+    url = (
+        "https://ir.spacex.com/feed/StockQuote.svc/GetFullStockQuoteList"
+        "?symbol=SPCX&exchange=XNAS"
+    )
+    try:
+        payload = json.loads(http_get(url, timeout=30).decode("utf-8", "replace"))
+    except Exception as exc:
+        print(f"[spacex-ir] equity skip: {exc}")
+        return None
+    rows = payload.get("GetFullStockQuoteListResult") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        print("[spacex-ir] equity skip: empty quote")
+        return None
+    row = rows[0]
+    price = row.get("TradePrice")
+    if not isinstance(price, (int, float)):
+        return None
+    return {
+        "symbol": "SPCX",
+        "exchange": "Nasdaq",
+        "price": float(price),
+        "change": row.get("Change"),
+        "change_pct": row.get("PercChange"),
+        "open": row.get("Open"),
+        "high": row.get("High"),
+        "low": row.get("Low"),
+        "previous_close": row.get("PreviousClose"),
+        "high_52w": row.get("High52"),
+        "low_52w": row.get("Low52"),
+        "volume": row.get("Volume"),
+        "trade_date": row.get("TradeDate"),
+        "source": "SpaceX Investor Relations stock quote",
+        "source_url": "https://ir.spacex.com/stock-information/",
     }
 
 
@@ -402,7 +498,8 @@ def main() -> int:
             "source": "SpaceX Investor Relations (free PDF)",
             "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "metrics": metrics,
-            "unit": "USD millions unless noted",
+            "equity": fetch_equity(),
+            "unit": "USD millions unless noted; Starlink subscribers are millions of customers; ARPU is USD per month",
         },
         "series": spacex_series(year, q, metrics),
         "top": spacex_bars(metrics),

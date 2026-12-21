@@ -252,9 +252,10 @@ def parse_html_detail(html: str) -> dict[str, Any] | None:
         audit = am.group(1)
 
     assets: dict[str, dict[str, Any]] = {}
-    # 以储备率节点为锚，向前找币种 icon，向后找余额字段
+    # 以储备率节点为锚，向前找币种 icon，向后找余额字段。
+    # 类名会随前端构建变（index_collateralRatio__* 或 collateralRatio-*）。
     ratio_re = re.compile(
-        r'index_collateralRatio__[^>]*>(\d+(?:\.\d+)?)\s*%',
+        r'collateralRatio[^>]*>(\d+(?:\.\d+)?)\s*%',
         re.I,
     )
     for m in ratio_re.finditer(html):
@@ -280,7 +281,7 @@ def parse_html_detail(html: str) -> dict[str, Any] | None:
         def _label_num(label: str) -> float | None:
             lm = re.search(
                 re.escape(label)
-                + r"</div><div class=\"index_balanceValue__[^\"]+\">([\d,]+(?:\.\d+)?)</div>",
+                + r"</div><div class=\"[^\"]*balanceValue[^\"]*\">([\d,]+(?:\.\d+)?)</div>",
                 chunk,
             )
             return _num(lm.group(1)) if lm else None

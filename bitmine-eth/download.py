@@ -1,6 +1,8 @@
 """Bitmine 每周 ETH 持仓 + 最新一份 8-K 财库包。
 
-周序列仍来自 bmnrscan。质押、现金、ORBS、总资产来自 SEC 最新周报（免费）。
+周序列仍来自 bmnrscan 持仓页。持仓页还没列出的下一周，用同一站点
+/api/market 的周序列补上，且最新一周必须和 SEC 8-K 的 ETH 枚数一致。
+质押、现金、ORBS、总资产来自 SEC 最新周报（免费）。
 9 月 21 日必须仍是 5983940，对不上就停。
 """
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 OUT_PATH = HERE / "output" / "json" / "bitmine_eth.json"
 PAGE = "https://bmnrscan.com/en/eth-holdings"
+MARKET_URL = "https://bmnrscan.com/api/market"
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/CIK0001829311.json"
 SEC_ARCH = "https://www.sec.gov/Archives/edgar/data/1829311"
 UA = "WuBlock-Dashboard/bitmine-eth (https://data.wublock123.com)"
@@ -82,6 +85,69 @@ def parse_holdings(text: str) -> list[dict]:
         rows.append(row)
     if len(rows) < 8:
         raise RuntimeError(f"持仓点太少: {len(rows)}")
+    return rows
+
+
+def rows_from_map(by_day: dict[str, int]) -> list[dict]:
+    rows = []
+    prev = None
+    for day in sorted(by_day):
+        eth = by_day[day]
+        row = {"time": day, "eth": eth, "value": eth}
+        if prev is not None:
+            row["week_add"] = eth - prev
+        prev = eth
+        rows.append(row)
+    return rows
+
+
+def extend_with_market(page_rows: list[dict], pack: dict[str, Any] | None) -> list[dict]:
+    """持仓页落后时补上同一站点周序列里更晚的 totalEth。重叠日必须完全一致。"""
+    try:
+        payload = json.loads(fetch(MARKET_URL))
+    except (RuntimeError, json.JSONDecodeError) as exc:
+        print(f"[bitmine-eth] market series skipped: {exc}")
+        return page_rows
+    series = ((payload.get("staking") or {}).get("series")) or []
+    market: dict[str, int] = {}
+    for row in series:
+        if not isinstance(row, dict):
+            continue
+        day = str(row.get("date") or "")[:10]
+        try:
+            eth = int(row.get("totalEth"))
+        except (TypeError, ValueError):
+            continue
+        if len(day) == 10 and 1_000_000 <= eth <= 20_000_000:
+            market[day] = eth
+    page = {row["time"]: row["eth"] for row in page_rows}
+    overlap = sorted(set(page) & set(market))
+    mismatched = [day for day in overlap if page[day] != market[day]]
+    if len(overlap) < 8 or mismatched:
+        print(
+            f"[bitmine-eth] market series not used: overlap={len(overlap)} "
+            f"mismatched={mismatched[:3]}"
+        )
+        return page_rows
+    last = page_rows[-1]["time"]
+    extra = {day: eth for day, eth in market.items() if day > last}
+    if not extra:
+        return page_rows
+    latest_day = max(extra)
+    pack_eth = pack.get("eth") if pack else None
+    if pack_eth != extra[latest_day]:
+        print(
+            f"[bitmine-eth] market {latest_day}={extra[latest_day]} "
+            f"disagrees with 8-K eth={pack_eth}; not appended"
+        )
+        return page_rows
+    merged = dict(page)
+    merged.update(extra)
+    rows = rows_from_map(merged)
+    print(
+        f"[bitmine-eth] appended {sorted(extra)} from market; "
+        f"8-K eth={pack_eth} as_of={pack.get('as_of') if pack else None}"
+    )
     return rows
 
 
@@ -274,20 +340,21 @@ def fetch_latest_pack() -> dict[str, Any] | None:
 def main() -> None:
     print("[bitmine-eth] fetch holdings page…")
     rows = parse_holdings(fetch(PAGE))
-    last = rows[-1]
-    snap: dict[str, Any] = {
-        "name": "bitmine_eth",
-        "source": PAGE,
-        "note_zh": "Bitmine 周持仓来自公开页；质押、现金、ORBS、总资产来自最新一份 SEC 8-K。",
-        "updated_at": now_iso(),
-        "as_of": last["time"],
-        "history": rows,
-    }
     try:
         pack = fetch_latest_pack()
     except (RuntimeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         print(f"[bitmine-eth] pack skipped: {exc}")
         pack = None
+    rows = extend_with_market(rows, pack)
+    last = rows[-1]
+    snap: dict[str, Any] = {
+        "name": "bitmine_eth",
+        "source": PAGE,
+        "note_zh": "Bitmine 周持仓来自 bmnrscan 持仓页。持仓页还没列出的下一周，用同一站点周序列补上，且与最新 8-K 的 ETH 枚数一致。质押、现金、ORBS、总资产来自最新一份 SEC 8-K。",
+        "updated_at": now_iso(),
+        "as_of": last["time"],
+        "history": rows,
+    }
     if pack:
         snap["latest_pack"] = pack
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)

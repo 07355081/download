@@ -1,0 +1,9 @@
+November 2026 Exchange Reserve Report: Down 16.5%, All 13 Venues Lower, Binance Down About $25.8 Billion
+
+Statistics compiled by the WuBlockchain Data Center: https://data.wublock123.com/dashboard/cex-assets
+
+On November 30, 2026, reserves across 13 exchanges totaled about $194.71 billion, down about 16.5% from $233.17 billion on October 31. All 13 venues in the sample declined.
+
+By reserves, the top three were Binance $108.81 billion (55.9% share), OKX $26.49 billion (13.6% share), and Bybit $13.32 billion (6.8% share). The top three combined for about 76.3%. Bitfinex was third in October; Bybit moved ahead of it in November.
+
+Binance fell from $134.61 billion to $108.81 billion, a drop of about $25.8 billion, or 19.2%, equal to about two-thirds of the sample’s decline. Its share slipped from 57.7% to 55.9%. The three largest percentage declines were Deribit $2.55 billion (−34.6%), MEXC $3.20 billion (−28.7%), and Bitfinex $11.38 billion (−22.2%). The three smallest declines were KuCoin $2.57 billion (−1.0%), Bitget $5.50 billion (−4.8%), and OKX $26.49 billion (−6.8%).

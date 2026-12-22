@@ -58,3 +58,49 @@ pip install -r requirements.txt
 
 - 贵查询已降频（Robinhood 7~14 天自跑；Hyperliquid 日常 `--no-execute`）。本地 14 天执行顶 **2100** credits（套餐约 2500，留缓冲）。
 - 黑客地址监控见 [`wallet-watch/README.md`](wallet-watch/README.md)（Etherscan/Tronscan/mempool，**不占 Dune**）。
+
+## 更换 Dune API key
+
+key 会过期，需要定期更换。改动只有两处：
+
+```bash
+# 本机
+D:\Code\data-download\.env      →  DUNE_API_KEY=xxxx
+
+# VPS
+/root/data-download/.env        →  DUNE_API_KEY=xxxx
+```
+
+改完**必须跑一次自检**：
+
+```bash
+python check_dune_keys.py            # 本机
+# VPS: cd /root/data-download && .venv/bin/python check_dune_keys.py
+```
+
+只发 `GET /query/{id}`，不执行查询、不消耗 credits。退出码 0 表示代码里引用到的所有查询
+当前 key 都能读到；1 表示有读不到的。
+
+### 为什么必须自检：私有查询绑账号，不绑 key
+
+Dune 的 `private=True` 查询**只对所属账号的 key 可见**。
+
+- 同一个账号内重新生成 key → 账号没变，私有查询照旧可见，只改 `.env` 就行。
+- 换成**另一个账号**的 key → 私有查询留在原账号，新 key 一律 404。
+
+自检脚本会直接指出哪些 query 读不到、被哪些文件引用。典型修复方式：
+
+1. 让原账号把查询共享/公开；或
+2. 在当前账号下**重建为 public**（推荐，从此与账号解耦）。
+
+已知案例：`robinhood-chain/stock_compare_download.py` 原用 `9273024`（别账号私有），
+换账号后断链，已在当前账号重建为公开查询 **`9345707`**，口径核对重叠日一致。
+
+### 已停用（代码里仍有引用，但不取数）
+
+| query | 状态 |
+|---|---|
+| `9240982` | Base 上 Coinbase 股票代币 DEX 日成交，**已删除**。改由 `cb-base-stock-dex` 走 GeckoTerminal 免费接口，不占 Dune |
+| `8958296` | 旧 Coinbase Base 股票代币查询，**已删除** |
+
+这两条在 `check_dune_keys.py` 的 `RETIRED_QUERIES` 里登记，不算失败。

@@ -181,18 +181,9 @@ fi
     echo "[$(ts)]   [WARN] whale-net-long download 失败,继续"
   fi
 
-  echo "[$(ts)] cb-stock-dex(Dune 8958296, Base 上 Coinbase 股票代币)..."
-  if $VENV cb-stock-dex/download.py; then
-    mkdir -p /root/dashboard/public/json/cb-stock-dex
-    cp -a cb-stock-dex/output/json/cb_stock_dex.json \
-      /root/dashboard/public/json/cb-stock-dex/cb_stock_dex.json \
-      || echo "[$(ts)]   [WARN] cb-stock-dex json 镜像失败,继续"
-    echo "[$(ts)] cb-stock-dex flash → Lark..."
-    $VENV cb-stock-dex/flash.py --push --history-scan \
-      || echo "[$(ts)]   [WARN] cb-stock-dex flash 失败,继续"
-  else
-    echo "[$(ts)]   [WARN] cb-stock-dex 失败,继续"
-  fi
+  # cb-stock-dex 已停用：Dune 查询 9240982 / 8958296 均已被删除，取数无法继续。
+  # Base 上 Coinbase 股票代币改由 cb-base-stock-dex 提供（GeckoTerminal 池子数据，
+  # 不占 Dune），页面在 lark-feeds 的 cb-base-stock-dex。此处不再每日重跑。
 
   echo "[$(ts)] dex-fees(DefiLlama Dexs+Launchpad 月度手续费,无 Dune)..."
   $VENV dex-fees/download.py || echo "[$(ts)]   [WARN] dex-fees 失败,继续"

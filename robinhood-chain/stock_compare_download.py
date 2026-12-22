@@ -1,9 +1,13 @@
 """Robinhood 股票代币 vs Coinbase Base 股票代币。
 
 - Robinhood：公开查询 8071940 的「stock trading (spot)」（DEX + 场内），只读缓存
-- Coinbase/Base：公开查询 8386348 的历史，加上本账号查询 9273024
-  （同一口径，只从 2026-11-27 起）。公开查询停在 11-27，窄查询超过 20 小时就自己执行。
+- Coinbase/Base：公开查询 8386348 的历史，加上窄查询 9345707
+  （同一口径，只从 2026-11-27 起，累积返回）。公开查询停在 11-27，窄查询超过 20 小时就自己执行。
 这不是 Token Terminal。两边窗口和计价都不保证与外电一致。
+
+窄查询为什么是 public：原 9273024 是别的账号的私有查询，换 Dune 账号后新 key 读不到。
+9345707 口径相同但建成 public，任何账号的 key 都能读，换 key 不再断链。
+口径已核对：重叠日 2026-11-27 与公开 8386507 合计一致。
 """
 from __future__ import annotations
 
@@ -18,7 +22,7 @@ ROOT = HERE.parent
 OUT = HERE / "output" / "json" / "stock_token_compare.json"
 RH_QUERY = 8071940
 BASE_QUERY = 8386348
-BASE_REFRESH_QUERY = 9273024
+BASE_REFRESH_QUERY = 9345707
 BASE_REFRESH_FROM = "2026-11-27"
 WINDOW = 30
 REFRESH_MAX_AGE_HOURS = 20.0
@@ -86,7 +90,15 @@ def ensure_base_refresh(key: str) -> None:
     from _dune import DuneApi, parse_dune_ts, wait_for_execution
 
     api = DuneApi(key)
-    meta = api.latest_meta(BASE_REFRESH_QUERY)
+    try:
+        meta = api.latest_meta(BASE_REFRESH_QUERY)
+    except Exception as exc:  # noqa: BLE001
+        # 查询刚被 PATCH 过新版本时，该版本还没有任何执行记录，Dune 会回 404。
+        # 这不是错误，只是「没有可复用缓存」，照常触发一次执行即可。
+        if "No execution found" in str(exc):
+            meta = {}
+        else:
+            raise
     ended_at = parse_dune_ts(meta.get("execution_ended_at") if isinstance(meta.get("execution_ended_at"), str) else None)
     age_h = None if ended_at is None else (datetime.now(timezone.utc) - ended_at).total_seconds() / 3600
     if age_h is not None and age_h <= REFRESH_MAX_AGE_HOURS:
@@ -141,7 +153,7 @@ def main() -> int:
         "source": "dune_cache",
         "methodology": (
             "Robinhood 为查询 8071940 的 stock trading (spot)，只读缓存。"
-            "Coinbase 为查询 8386348 的历史，2026-11-27 起改用本账号查询 9273024，口径相同。"
+            "Coinbase 为查询 8386348 的历史，2026-11-27 起改用窄查询 9345707，口径相同。"
             "不是 Token Terminal。"
         ),
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

@@ -340,7 +340,10 @@ fi
   else
     echo "[$(ts)]   [WARN] rh-base-tx download 失败,继续"
   fi
-  echo "[$(ts)] ton-trading-bots（只读 Dune xRocket 缓存，不 execute）..."
+  echo "[$(ts)] ton-trading-bots（缓存超 72h 才执行，否则只读）..."
+  # 查询 5350885 属于 xrocket_tg，对方调度停了缓存会冻结。refresh.py 只在
+  # 缓存过期时执行一次（单次约 6.9 credits），上游恢复调度后就不花额度。
+  $VENV ton-trading-bots/refresh.py || echo "[$(ts)]   [WARN] ton refresh 失败,继续"
   if $VENV ton-trading-bots/download.py; then
     mkdir -p /root/dashboard/public/json/ton-trading-bots
     cp -a ton-trading-bots/output/json/ton_trading_bots.json \

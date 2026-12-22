@@ -2,7 +2,7 @@
 """全标普 503 只的广度、板块和权重贡献。
 
 成分与权重来自 SPY 持仓文件，板块归属来自 11 只 SPDR 行业 ETF 的持仓。
-报价走新浪批量接口，一次 60 个代码，带涨跌幅、52 周高低、成交量、市值和市盈率。
+报价走东财批量接口（新浪 hq.sinajs.cn 已对机房出口封禁），带涨跌幅、成交量、市值和市盈率。
 任何一步失败都留上一份，不写半截文件。
 """
 from __future__ import annotations
@@ -19,10 +19,34 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 UA = "Mozilla/5.0 (compatible; wublock123; +https://data.wublock123.com)"
 SSGA = "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us"
+# 东财批量行情。ut 是公开网页令牌，缺了接口只回 {"rc":102,"data":null}。
+EM_ULIST = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+EM_UT = "fa5fd1943c7b386f172d6893dbfba10b"
+EM_MARKETS = ("105", "106", "107")  # 105=纳斯达克, 106=纽交所, 107=美交所
+# 已知归属的标普成分，省掉每个批次三次探测。
+# 东财只认正确的前缀：用错市场会返回空 diff，不是报错，很难从日志看出来。
+# 这些是 2026-12-22 逐只实测得到的；不在表里的代码仍会按三个前缀依次探测。
+EM_SECID_MARKET: dict[str, str] = {
+    "CMI": "106", "COHR": "106", "CVNA": "106", "D": "106",
+    "CRH": "106", "DAL": "106", "DVN": "106", "EIX": "106",
+    "EXE": "105", "FCX": "106", "FITB": "106", "GLW": "106",
+    "HAL": "106", "HBAN": "105", "HSY": "106", "IFF": "106",
+    "IRM": "106", "KDP": "105", "KEY": "106", "KHC": "106",
+    "LEN": "106", "LUV": "106", "MOS": "106", "NCLH": "106",
+    "NUE": "106", "ODFL": "105", "PFG": "105", "PKG": "106",
+    "PLD": "106", "PODD": "105", "RF": "106", "RIVN": "105",
+    "ROST": "105", "SBAC": "105", "STX": "105", "SW": "106",
+    "TROW": "105",
+}
+# PSKY 在东财三个市场都查不到（该代码 2026 年才启用，东财尚未收录）。
+EM_UNKNOWN: frozenset[str] = frozenset({"PSKY"})
+EM_REFERER = "https://quote.eastmoney.com/"
+EM_BATCH = 50
 SINA_BATCH = "https://hq.sinajs.cn/list={list}"
 SINA_REFERER = "https://finance.sina.com.cn/"
 BATCH = 60
@@ -201,24 +225,102 @@ def as_of_from_spy() -> str:
 
 
 def sina_quotes(tickers: list[str]) -> dict[str, dict]:
-    """新浪批量报价。一次 60 个，字段见 parse_sina_line。"""
+    """批量报价。
+
+    原名保留（调用方与日志都在用），但数据源已从新浪换成东财：
+    新浪 hq.sinajs.cn 对机房出口整段封禁，任何 UA / Referer 都返回 403，
+    2026-12-18 起广度就一直取不到数。东财批量接口需要 ut 令牌，缺了只回
+    {"rc":102,"data":null}。
+
+    美股代码在东财分属 105(纳斯达克)/106(纽交所)/107(美交所) 三个市场。
+    已知归属的直接用 EM_SECID_MARKET，其余按三个前缀依次探测；
+    前缀用错时接口返回空 diff 而不是报错，所以要靠命中与否来判断。
+    """
     out: dict[str, dict] = {}
-    for start in range(0, len(tickers), BATCH):
-        chunk = tickers[start : start + BATCH]
-        symbols = ",".join(f"gb_{ticker.lower().replace('.', '$')}" for ticker in chunk)
-        url = SINA_BATCH.format(list=symbols)
-        body = fetch(url, timeout=40, referer=SINA_REFERER)
-        if not body:
-            print(f"batch {start} failed", flush=True)
-            time.sleep(1.0)
+    for start in range(0, len(tickers), EM_BATCH):
+        chunk = [t for t in tickers[start : start + EM_BATCH] if t]
+        if not chunk:
             continue
-        text = body.decode("gbk", "replace")
-        for line in text.splitlines():
-            parsed = parse_sina_line(line)
-            if parsed:
-                out[parsed["ticker"]] = parsed
-        time.sleep(0.6)
+        # 先按已知归属分组，一次请求就能覆盖大部分代码。
+        by_market: dict[str, list[str]] = {}
+        unknown: list[str] = []
+        for ticker in chunk:
+            market = EM_SECID_MARKET.get(ticker)
+            if market:
+                by_market.setdefault(market, []).append(ticker)
+            elif ticker in EM_UNKNOWN:
+                continue  # 东财没有收录，别浪费请求
+            else:
+                unknown.append(ticker)
+
+        for market, group in by_market.items():
+            _fetch_group(market, group, out)
+        for market in EM_MARKETS:
+            if not unknown:
+                break
+            hit = _fetch_group(market, unknown, out)
+            unknown = [t for t in unknown if t not in hit]
+        if unknown:
+            print(f"batch {start} unmatched {len(unknown)}: {unknown[:5]}", flush=True)
+        time.sleep(0.3)
     return out
+
+
+def _fetch_group(market: str, tickers: list[str], out: dict[str, dict]) -> set[str]:
+    """按指定市场前缀取一批报价，命中结果写进 out，返回命中的代码集合。"""
+    secids = ",".join(f"{market}.{ticker.replace('.', '_')}" for ticker in tickers)
+    query = urlencode(
+        {
+            "ut": EM_UT,
+            "invt": "2",
+            "fltt": "2",
+            "secids": secids,
+            "fields": "f12,f14,f2,f3,f4,f15,f16,f17,f18,f5,f6,f9,f20,f23",
+        },
+        safe=",",
+    )
+    body = fetch(f"{EM_ULIST}?{query}", timeout=40, referer=EM_REFERER)
+    if not body:
+        return set()
+    try:
+        payload = json.loads(body.decode("utf-8", "replace"))
+    except json.JSONDecodeError:
+        return set()
+    hit: set[str] = set()
+    for row in ((payload.get("data") or {}).get("diff")) or []:
+        parsed = parse_em_row(row)
+        if not parsed:
+            continue
+        out[parsed["ticker"]] = parsed
+        hit.add(parsed["ticker"])
+    time.sleep(0.3)
+    return hit
+
+
+def parse_em_row(row: dict) -> dict | None:
+    """东财批量行情一行 → 与旧新浪解析结果同结构。"""
+    ticker = str(row.get("f12") or "").replace("_", ".").upper()
+    price = num(row.get("f2"))
+    if not ticker or price is None or price <= 0:
+        return None
+    return {
+        "ticker": ticker,
+        "name_zh": str(row.get("f14") or ticker).strip(),
+        "price": price,
+        "day_pct": num(row.get("f3")),
+        "change": num(row.get("f4")),
+        "open": num(row.get("f17")),
+        "high": num(row.get("f15")),
+        "low": num(row.get("f16")),
+        "high_52w": num(row.get("f18")),
+        "low_52w": None,
+        "volume": num(row.get("f5")),
+        "avg_volume": num(row.get("f6")),
+        "mcap": num(row.get("f20")),
+        "eps": None,
+        "pe": num(row.get("f9")),
+        "stamp": "",
+    }
 
 
 def parse_sina_line(line: str) -> dict | None:

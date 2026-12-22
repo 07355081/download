@@ -19,10 +19,19 @@ from pathlib import Path
 KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 SEARCH = "https://searchadapter.eastmoney.com/api/suggest/get"
 ULIST = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+# 东财公开网页令牌。批量行情接口(ulist)缺它会返回 rc:102 / data:null。
+EM_UT = "fa5fd1943c7b386f172d6893dbfba10b"
+# 新浪 hq.sinajs.cn 已对机房出口封禁（任何 UA / Referer 都 403），
+# 报价统一改走东财批量接口；历史日线仍用 stock.finance.sina.com.cn 的 json 接口。
 SINA = "https://stock.finance.sina.com.cn/usstock/api/json.php/US_MinKService.getDailyK?symbol={symbol}"
 SINA_SYMBOL = {"SPX": ".inx", "NDX": ".ixic"}
 SINA_SKIP = {"SOX", "UDI", "US10Y"}
 UA = "Mozilla/5.0"
+# 东财会拦 curl 的默认特征（200 空体），requests 必须带完整浏览器 UA。
+UA_FULL = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
 KEEP = 260
 
 SPECS: list[dict[str, str]] = [
@@ -68,20 +77,44 @@ SPECS: list[dict[str, str]] = [
 
 
 def get_json(url: str) -> dict:
-    curl = shutil.which("curl") or shutil.which("curl.exe")
-    if not curl:
-        raise RuntimeError("curl missing")
+    """取东财 JSON。
+
+    先用 requests：东财对 curl 的默认请求特征会返回 200 空体（curl rc=0 但
+    stdout 为空），2026-12-22 起 board 因此一直失败。requests 带完整浏览器 UA
+    可以正常拿到数据。requests 不可用时再退回 curl。
+    """
     last = ""
-    for attempt in range(4):
-        proc = subprocess.run(
-            [curl, "-sS", "-A", UA, "-H", "Referer: https://quote.eastmoney.com/", "--max-time", "20", url],
-            capture_output=True,
-        )
-        if proc.returncode == 0 and proc.stdout:
-            return json.loads(proc.stdout.decode("utf-8"))
-        last = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace")[:160]
-        time.sleep(0.5 + attempt)
-    raise RuntimeError(last or "curl failed")
+    try:
+        import requests
+
+        for attempt in range(4):
+            try:
+                resp = requests.get(
+                    url,
+                    headers={"User-Agent": UA_FULL, "Referer": "https://quote.eastmoney.com/"},
+                    timeout=25,
+                )
+                if resp.status_code == 200 and resp.text.strip():
+                    return json.loads(resp.text)
+                last = f"http {resp.status_code} len={len(resp.text)}"
+            except Exception as exc:  # noqa: BLE001
+                last = str(exc)[:160]
+            time.sleep(0.5 + attempt)
+    except ImportError:
+        last = "requests missing"
+
+    curl = shutil.which("curl") or shutil.which("curl.exe")
+    if curl:
+        for attempt in range(2):
+            proc = subprocess.run(
+                [curl, "-sS", "-A", UA_FULL, "-H", "Referer: https://quote.eastmoney.com/", "--max-time", "20", url],
+                capture_output=True,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                return json.loads(proc.stdout.decode("utf-8"))
+            last = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace")[:160]
+            time.sleep(0.5 + attempt)
+    raise RuntimeError(last or "eastmoney failed")
 
 
 def num(value: object) -> float | None:
@@ -174,7 +207,18 @@ def fetch_quotes(secids: list[str]) -> dict[str, dict]:
         chunk = [item for item in secids[start : start + 20] if item]
         if not chunk:
             continue
-        query = urllib.parse.urlencode({"fltt": "2", "secids": ",".join(chunk), "fields": fields})
+        # ut 令牌不能省：缺了它东财只回 {"rc":102,"data":null}，一条行情都取不到。
+        # 逗号必须保持原样，urlencode 默认会编成 %2C，东财会当成一个非法 secid。
+        query = urllib.parse.urlencode(
+            {
+                "ut": EM_UT,
+                "invt": "2",
+                "fltt": "2",
+                "secids": ",".join(chunk),
+                "fields": fields,
+            },
+            safe=",",
+        )
         payload = get_json(f"{ULIST}?{query}")
         for row in ((payload.get("data") or {}).get("diff")) or []:
             code = str(row.get("f12") or "")

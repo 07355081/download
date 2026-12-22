@@ -704,6 +704,264 @@ def form4_rows(ticker: str, cik: str, forms: list, dates: list, accessions: list
     return rows
 
 
+def dataroma_detail_rows() -> dict:
+    """Dataroma 的超级投资者调仓明细，以及观察池个股的机构持股。
+
+    allact.php 一张表就是基金经理 × 前 10 大买卖，比首页代码名有用得多。
+    stock.php 给单只股票的机构家数、占组合比例和近期动作。
+    """
+    activity: list[dict] = []
+    body = fetch("https://www.dataroma.com/m/allact.php?typ=a", timeout=40)
+    raw = text_of(body)
+    if raw:
+        for table_row in re.findall(r"<tr[^>]*>([\s\S]*?)</tr>", raw):
+            cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", table_row)
+            if len(cells) < 3:
+                continue
+            firm = strip_tags(cells[0])
+            period = strip_tags(cells[1])
+            if not firm or not period.startswith("Q"):
+                continue
+            for cell in cells[2:]:
+                parsed = parse_dataroma_cell(cell)
+                if not parsed:
+                    continue
+                parsed.update({"firm": firm, "period": period})
+                activity.append(parsed)
+    holders: dict[str, dict] = {}
+    for ticker in sorted(TICKERS):
+        time.sleep(0.3)
+        page = text_of(fetch(f"https://www.dataroma.com/m/stock.php?sym={ticker}", timeout=30))
+        if not page:
+            continue
+        count = re.search(r"Ownership count:[\s\S]{0,160}?>(\d+)<", page)
+        share = re.search(r"% of all portfolios:[\s\S]{0,200}?([\d.]+)%", page)
+        managers = []
+        for match in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", page):
+            cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", match.group(1))
+            if len(cells) < 5:
+                continue
+            name = strip_tags(cells[1])
+            weight = strip_tags(cells[2])
+            action = strip_tags(cells[3])
+            shares = strip_tags(cells[4])
+            if not name or not re.match(r"^[\d.]+$", weight):
+                continue
+            managers.append({"manager": name, "weight": weight, "action": action, "shares": shares})
+        if count or managers:
+            holders[ticker] = {
+                "ticker": ticker,
+                "name_zh": NAMES.get(ticker, ticker),
+                "ownership_count": int(count.group(1)) if count else None,
+                "portfolio_share": float(share.group(1)) if share else None,
+                "managers": managers[:12],
+            }
+    return {"activity": activity, "holders": holders}
+
+
+def strip_tags(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def parse_dataroma_cell(cell: str) -> dict | None:
+    ticker = re.search(r'sym=([A-Z.]{1,6})["&]', cell)
+    if not ticker:
+        return None
+    detail = re.search(r"<div>([\s\S]*?)</div>", cell)
+    text = strip_tags(detail.group(1)) if detail else strip_tags(cell)
+    action = ""
+    change = None
+    for word in ("Buy", "Add", "Reduce", "Sell", "Hold"):
+        if word.lower() in text.lower():
+            action = word
+            break
+    pct = re.search(r"(-?\d+\.\d+)%", text)
+    if pct:
+        change = float(pct.group(1))
+    return {"ticker": ticker.group(1), "action": action, "change_pct": change}
+
+
+def write_holders(out: Path) -> None:
+    path = out / "holders.json"
+    previous = load_json(path)
+    fresh = dataroma_detail_rows()
+    if not fresh["activity"] and not fresh["holders"]:
+        keep(path, "Dataroma 两个页面都没解析出内容")
+        return
+    save_json(
+        path,
+        {
+            "updated_at": now_iso(),
+            "source": "dataroma-allact+stock",
+            "activity": fresh["activity"][:800] or previous.get("activity") or [],
+            "holders": fresh["holders"] or previous.get("holders") or {},
+        },
+    )
+    print(f"holders activity={len(fresh['activity'])} stocks={len(fresh['holders'])}", flush=True)
+
+
+def write_insider_flow(out: Path) -> None:
+    """全标普的 Form 4 聚合。用 SEC 每日 form 索引，只留标普成员。"""
+    path = out / "insider_flow.json"
+    previous = load_json(path)
+    universe = load_json(out / "universe.json")
+    members = {m.get("ticker") for m in (universe.get("members") or []) if m.get("ticker")}
+    if not members:
+        keep(path, "universe 缺失")
+        return
+    mapping = cik_map()
+    if not mapping:
+        keep(path, "CIK 名单没取到")
+        return
+    ticker_by_cik = {cik: ticker for ticker, cik in mapping.items() if ticker in members}
+    if not ticker_by_cik:
+        keep(path, "标普成员没有匹配到 CIK")
+        return
+    today = date.today()
+    # 索引只有工作日有，周末和节假日返回 403，往前找最近 8 天里存在的文件。
+    targets = [today - timedelta(days=offset) for offset in range(0, 8)]
+    filings: list[dict] = []
+    attempts = 0
+    failures = 0
+    seen: set[str] = set()
+    for day in targets:
+        if attempts >= 4:
+            break
+        quarter = (day.month - 1) // 3 + 1
+        url = f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{quarter}/form.{day:%Y%m%d}.idx"
+        raw = text_of(fetch(url, timeout=45))
+        if not raw or "Form Type" not in raw:
+            failures += 1
+            continue
+        attempts += 1
+        for line in raw.splitlines():
+            if line[:12].strip() != "4":
+                continue
+            match = re.search(r"edgar/data/(\d+)/(\d{10}-\d{2}-\d{6})\.txt", line)
+            if not match:
+                continue
+            cik_int = int(match.group(1))
+            ticker = ticker_by_cik.get(f"{cik_int:010d}")
+            if not ticker:
+                continue
+            accession = match.group(2)
+            if accession in seen:
+                continue
+            seen.add(accession)
+            filings.append({"ticker": ticker, "cik": f"{cik_int:010d}", "accession": accession, "filed": day.isoformat()})
+    if attempts == 0:
+        keep(path, f"最近 8 天没有可用的 form 索引（失败 {failures} 次）")
+        return
+    rows: list[dict] = []
+    fetch_fail = 0
+    for item in filings[:400]:
+        time.sleep(0.15)
+        url = f"https://www.sec.gov/Archives/edgar/data/{int(item['cik'])}/{item['accession'].replace('-', '')}/"
+        listing = sec_json(url + "index.json")
+        if not listing:
+            fetch_fail += 1
+            continue
+        xml_name = ""
+        for entry in listing.get("directory", {}).get("item", []):
+            name = str(entry.get("name") or "")
+            if name.endswith(".xml") and "ownership" in name.lower():
+                xml_name = name
+                break
+        if not xml_name:
+            for entry in listing.get("directory", {}).get("item", []):
+                name = str(entry.get("name") or "")
+                if name.endswith(".xml"):
+                    xml_name = name
+                    break
+        if not xml_name:
+            fetch_fail += 1
+            continue
+        xml = text_of(fetch(url + xml_name, timeout=30))
+        if "<ownershipDocument" not in xml:
+            fetch_fail += 1
+            continue
+        rows.extend(parse_form4(xml, item))
+    if filings and fetch_fail / len(filings) > 0.05:
+        keep(path, f"XML 失败 {fetch_fail}/{len(filings)}")
+        return
+    # 按公司聚合近 30 天。
+    cutoff = (today - timedelta(days=30)).isoformat()
+    aggregate: dict[str, dict] = {}
+    for row in rows:
+        if (row.get("date") or "") < cutoff:
+            continue
+        bucket = aggregate.setdefault(
+            row["ticker"],
+            {"ticker": row["ticker"], "name_zh": NAMES.get(row["ticker"], row["ticker"]), "buy": 0.0, "sell": 0.0, "buys": 0, "sells": 0},
+        )
+        value = row.get("value") or 0.0
+        if row.get("direction") == "买入":
+            bucket["buy"] += value
+            bucket["buys"] += 1
+        elif row.get("direction") == "卖出":
+            bucket["sell"] += value
+            bucket["sells"] += 1
+    summary = []
+    for bucket in aggregate.values():
+        bucket["net"] = round(bucket["buy"] - bucket["sell"], 0)
+        bucket["buy"] = round(bucket["buy"], 0)
+        bucket["sell"] = round(bucket["sell"], 0)
+        summary.append(bucket)
+    summary.sort(key=lambda item: item["net"], reverse=True)
+    if not summary:
+        keep(path, "这一轮没有解析出交易")
+        return
+    rows.sort(key=lambda item: item.get("date") or "", reverse=True)
+    save_json(
+        path,
+        {
+            "updated_at": now_iso(),
+            "source": "sec-daily-index-form4",
+            "window_days": 30,
+            "filings": len(filings),
+            "parsed": len(rows),
+            "summary": summary,
+            "rows": rows[:400],
+        },
+    )
+    print(f"insider_flow filings={len(filings)} parsed={len(rows)} companies={len(summary)}", flush=True)
+
+
+def parse_form4(xml: str, item: dict) -> list[dict]:
+    owner = re.search(r"<rptOwnerName>([^<]+)</rptOwnerName>", xml)
+    ticker_tag = re.search(r"<issuerTradingSymbol>([^<]+)</issuerTradingSymbol>", xml)
+    ticker = (ticker_tag.group(1).strip() if ticker_tag else item["ticker"]).upper()
+    rows: list[dict] = []
+    for block in re.findall(r"<nonDerivativeTransaction>([\s\S]*?)</nonDerivativeTransaction>", xml):
+        shares = re.search(r"<transactionShares>\s*<value>([0-9.]+)</value>", block)
+        price = re.search(r"<transactionPricePerShare>\s*<value>([0-9.]+)</value>", block)
+        code = re.search(r"<transactionAcquiredDisposedCode>\s*<value>([AD])</value>", block)
+        day = re.search(r"<transactionDate>\s*<value>(\d{4}-\d{2}-\d{2})</value>", block)
+        if not shares:
+            continue
+        try:
+            share_count = float(shares.group(1))
+            px = float(price.group(1)) if price else 0.0
+        except ValueError:
+            continue
+        direction = "买入" if code and code.group(1) == "A" else "卖出" if code and code.group(1) == "D" else ""
+        if not direction:
+            continue
+        rows.append(
+            {
+                "ticker": ticker,
+                "name_zh": NAMES.get(ticker, ticker),
+                "date": day.group(1) if day else item["filed"],
+                "owner": owner.group(1).strip() if owner else "",
+                "direction": direction,
+                "shares": share_count,
+                "value": round(share_count * px, 0) if px else None,
+            }
+        )
+    return rows
+
+
 STEPS = {
     "valuation": write_valuation,
     "sentiment": write_sentiment,
@@ -711,6 +969,8 @@ STEPS = {
     "tape": write_tape,
     "positioning": write_positioning,
     "sec": write_sec,
+    "holders": write_holders,
+    "insider_flow": write_insider_flow,
 }
 
 

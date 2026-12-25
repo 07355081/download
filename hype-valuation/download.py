@@ -21,6 +21,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -28,6 +30,11 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+ENV_FILES = [
+    Path("/root/dashboard/.env.live"),
+    HERE.parent.parent / "data-dashboard" / ".env.live",
+    HERE.parent / ".env",
+]
 OUT_PATH = HERE / "output" / "json" / "hype_valuation.json"
 UA = "dashboard-data/hype-valuation"
 TIMEOUT = 60
@@ -75,6 +82,59 @@ def http_json(url: str, payload: dict[str, Any] | None = None, attempts: int = 3
 
                 time.sleep(min(2**attempt, 10))
     raise RuntimeError(f"GET {url} failed: {last}")
+
+
+def load_env() -> dict[str, str]:
+    env: dict[str, str] = {}
+    for path in ENV_FILES:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip().lstrip("\ufeff")
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            env[key.strip()] = value.strip().strip('"').strip("'")
+    for key in ("COINGECKO_KEY", "COINGECKO_DEMO_API_KEY", "COINGECKO_API_KEY"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return env
+
+
+def cg_key(env: dict[str, str]) -> str:
+    return (
+        env.get("COINGECKO_KEY")
+        or env.get("COINGECKO_DEMO_API_KEY")
+        or env.get("COINGECKO_API_KEY")
+        or ""
+    ).strip()
+
+
+def cg_json(url: str) -> Any:
+    """CoinGecko 带 demo key 重试；免密钥在机房出口很容易 429。"""
+    key = cg_key(load_env())
+    variants: list[dict[str, str]] = []
+    if key:
+        variants.append({"x-cg-demo-api-key": key})
+    variants.append({})
+    last: Exception | None = None
+    for extra in variants:
+        for attempt in range(4):
+            headers = {"User-Agent": UA, "Accept": "application/json", **extra}
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                last = exc
+                if exc.code in (429, 503) and attempt < 3:
+                    time.sleep(3.0 * (attempt + 1))
+                    continue
+                break
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                break
+    raise RuntimeError(f"CoinGecko 失败: {last}")
 
 
 def revenue_by_day() -> dict[str, float]:
@@ -141,7 +201,7 @@ def buyback_by_day() -> dict[str, float]:
 
 
 def supply_snapshot() -> dict[str, float | None]:
-    doc = http_json(GECKO_COIN)
+    doc = cg_json(GECKO_COIN)
     market = (doc.get("market_data") or {}) if isinstance(doc, dict) else {}
     price = (market.get("current_price") or {}).get("usd")
 
@@ -154,6 +214,32 @@ def supply_snapshot() -> dict[str, float | None]:
         "total": num(market.get("total_supply")),
         "max": num(market.get("max_supply")) or MAX_SUPPLY,
         "market_cap_usd": num((market.get("market_cap") or {}).get("usd")),
+    }
+
+
+def supply_from_prior() -> dict[str, float | None]:
+    """CoinGecko 429 时的兜底：供应量一天几乎不动，沿用上一份 JSON。
+
+    价格不从这里取，调用方会用 Hyperliquid 收盘价覆盖，避免用旧价算估值。
+    """
+    if not OUT_PATH.is_file():
+        raise RuntimeError("CoinGecko 失败且没有上一份 JSON 可沿用")
+    try:
+        doc = json.loads(OUT_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"CoinGecko 失败且上一份 JSON 读不了: {exc}") from exc
+    supply = doc.get("supply") or {}
+    circ = supply.get("circulating")
+    total = supply.get("total")
+    max_supply = supply.get("max") or MAX_SUPPLY
+    if not isinstance(circ, (int, float)) or float(circ) <= 0:
+        raise RuntimeError("CoinGecko 失败且上一份 JSON 没有流通量")
+    return {
+        "price_usd": None,
+        "circulating": float(circ),
+        "total": float(total) if isinstance(total, (int, float)) and total > 0 else None,
+        "max": float(max_supply),
+        "market_cap_usd": None,
     }
 
 
@@ -187,10 +273,17 @@ def build() -> dict[str, Any]:
 
     start = datetime.now(timezone.utc) - timedelta(days=800)
     closes = hype_closes(start)
-    supply = supply_snapshot()
+    supply_note = "CoinGecko 实时供应量"
+    try:
+        supply = supply_snapshot()
+    except RuntimeError as exc:
+        supply = supply_from_prior()
+        supply_note = f"CoinGecko 取不到，沿用上一份供应量（{exc}）"
     price = supply.get("price_usd")
     if price is None and closes:
         price = closes[max(closes)]
+    if supply.get("market_cap_usd") is None and price and supply.get("circulating"):
+        supply["market_cap_usd"] = float(price) * float(supply["circulating"])
 
     circ = supply.get("circulating")
     total_supply = supply.get("total") or supply.get("max")
@@ -339,6 +432,7 @@ def build() -> dict[str, Any]:
             "note": buyback_note,
         },
         "growth_cases": list(GROWTH_CASES),
+        "supply_note": supply_note,
         "series": series,
     }
 

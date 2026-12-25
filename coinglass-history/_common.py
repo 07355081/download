@@ -23,7 +23,8 @@ from urllib import error, parse, request
 API_BASE = "https://open-api-v4.coinglass.com"
 USER_AGENT = "coinglass-history-downloader/1.0"
 
-# Hard-coded API key (lowest priority; can be overridden by --api-key / env / .env)
+# 密钥只从环境变量 / .env / --api-key 读取，不写进代码。
+# 这里曾硬编码过一把 key，已从历史中清除；不要把密钥提交回仓库。
 COINGLASS_API_KEY = ""
 
 # 15 main exchanges from dashboard's TRACKED_EXCHANGES (Hyperliquid crypto → Coinglass;
@@ -167,10 +168,16 @@ def load_env(p: Path) -> None:
 def resolve_api_key(arg_key: str | None = None) -> str:
     if arg_key:
         return arg_key
-    load_env(ROOT_DIR / ".env")
+    # 依次尝试：本目录 .env、仓库根 .env、环境变量。
+    # 仓库根的 .env 不在 git 里，密钥只放在那里。
+    for candidate in (ROOT_DIR / ".env", ROOT_DIR.parent / ".env"):
+        load_env(candidate)
     key = os.environ.get("COINGLASS_API_KEY") or COINGLASS_API_KEY
     if not key:
-        sys.exit("ERROR: COINGLASS_API_KEY not provided.")
+        sys.exit(
+            "ERROR: COINGLASS_API_KEY not provided. "
+            "Set it in the environment or in the repo-root .env."
+        )
     return key
 
 

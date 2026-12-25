@@ -26,6 +26,7 @@ LEGACY_CACHE_DIR = SCRIPT_DIR / "cache"
 
 CSV_HEADER = ["endpoint", "kind", "timestamp_ms", "date", "group", "field", "value"]
 
+# 密钥只从环境变量 / .env / --api-key 读取，不写进代码。
 COINGLASS_API_KEY = ""
 DEFAULT_RECHECK_DAYS = 2
 DAY_MS = 24 * 60 * 60 * 1000
@@ -149,10 +150,16 @@ def load_env(path: Path) -> None:
 def resolve_api_key(arg_key: str | None) -> str:
     if arg_key:
         return arg_key
-    load_env(SCRIPT_DIR / ".env")
+    # 依次尝试：本目录 .env、仓库根 .env、环境变量。
+    # 仓库根的 .env 不在 git 里，密钥只放在那里。
+    for candidate in (SCRIPT_DIR / ".env", SCRIPT_DIR.parent / ".env"):
+        load_env(candidate)
     key = os.environ.get("COINGLASS_API_KEY") or COINGLASS_API_KEY
     if not key:
-        sys.exit("ERROR: COINGLASS_API_KEY not provided.")
+        sys.exit(
+            "ERROR: COINGLASS_API_KEY not provided. "
+            "Set it in the environment or in the repo-root .env."
+        )
     return key
 
 
